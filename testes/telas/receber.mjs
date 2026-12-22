@@ -257,6 +257,9 @@ test('toque que já estava a caminho quando a tela mudou sozinha não vale; o se
   assert.equal(await x.evaluate(() => document.body.dataset.tela), 'inicio');
   await tocar();
   await x.locator('#tela-receber .disparo').waitFor();
+  await x.evaluate(async () => (await import(new URL('tela.js', location.href))).mudouSozinha());
+  await x.locator('nav a', { hasText: 'Dar baixa' }).tap(); // o menu não sai do lugar: vale na hora
+  await x.locator('#tela-baixa').waitFor();
   await x.context().close();
 });
 test('tecla de busca do PDA com vários resultados: mostra a lista em vez de escolher o primeiro', async () => {

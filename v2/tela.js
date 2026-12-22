@@ -61,7 +61,8 @@ addEventListener(
     const alvo = e.target.closest?.('button, a'),
       a = anterior,
       duplo = a && alvo !== a.alvo && e.timeStamp - a.em < 450 && Math.hypot(e.clientX - a.x, e.clientY - a.y) < 40;
-    if (alvo && (duplo || e.timeStamp - mudouEm < 400)) {
+    // o menu fica sempre no mesmo lugar: nele, todo toque vale
+    if (alvo && (duplo || (e.timeStamp - mudouEm < 400 && !alvo.closest('nav')))) {
       e.preventDefault();
       e.stopImmediatePropagation();
       return;
