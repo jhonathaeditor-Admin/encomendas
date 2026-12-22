@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Central de Encomendas: demonstração</title>
+<meta name="claude:search" content="Demonstração clicável da versão nova da Central de Encomendas de uma portaria. A pessoa usa um PDA desenhado na tela para receber caixas, imprimir o cupom e dar baixa, com câmera, leitura de etiqueta, impressora e WhatsApp simulados. Fundo azul com o aparelho à esquerda e os controles à direita. Todos os dados são inventados.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#ffd43b">
+<style>
+@font-face { font-family: Inter; src: url(../v2/libs/inter.woff2) format('woff2'); font-weight: 100 900; font-display: swap; }
+:root { color-scheme: light; --campo: #1657c9; --fundo: #fff; --tinta: #141a26; --suave: #566074; --linha: #d9dfea; --azul: #1f6feb; --azul-claro: #e8f1fe; --azul-tinta: #154aa3; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) { color-scheme: dark; --campo: #123a86; --fundo: #101829; --tinta: #eef2fa; --suave: #a9b5ca; --linha: #2c3a55; --azul: #6ea6ff; --azul-claro: #1b2f55; --azul-tinta: #cfe1ff; } }
+:root[data-theme=dark] { color-scheme: dark; --campo: #123a86; --fundo: #101829; --tinta: #eef2fa; --suave: #a9b5ca; --linha: #2c3a55; --azul: #6ea6ff; --azul-claro: #1b2f55; --azul-tinta: #cfe1ff; }
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+body { position: fixed; inset: 0; margin: 0; display: flex; flex-direction: column; background: var(--fundo); color: var(--tinta); font: 16px/1.5 Inter, system-ui, sans-serif; }
+h1, h2, p, ol { margin: 0; }
+h1 { font-size: 34px; line-height: 1.08; letter-spacing: -.02em; }
+h2 { font-size: 18px; line-height: 1.25; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--azul); outline-offset: 2px; }
+.aviso { display: flex; align-items: center; justify-content: center; gap: 6px 14px; flex: none; padding: 8px 16px; background: #ffd43b; color: #231c00; font-size: 15px; font-weight: 600; }
+.aviso button { display: none; min-height: 36px; padding: 4px 14px; border: 0; border-radius: 9px; background: #231c00; color: #ffe27a; font-size: 14px; font-weight: 600; }
+.aviso :focus-visible { outline-color: #231c00; }
+main { flex: 1; display: grid; grid-template-columns: minmax(400px, 1fr) minmax(320px, 460px); min-height: 0; }
+
+/* ---------- o aparelho ---------- */
+.mesa { display: flex; flex-direction: column; align-items: center; min-height: 0; padding: 0 20px 24px; overflow: auto; background: var(--campo); }
+.saida { position: relative; display: flex; align-items: flex-end; justify-content: center; flex: none; width: 300px; height: 104px; overflow: hidden; }
+.saida p { padding-bottom: 14px; color: #fff; font-size: 15px; font-weight: 500; text-align: center; }
+.saida button { position: absolute; inset: 12px 24px 0; padding: 0; border: 0; border-radius: 3px 3px 0 0; background: #fff; overflow: hidden; }
+.saida button.sai { animation: papel 1s steps(9); }
+@keyframes papel { from { transform: translateY(100%); } }
+.saida img { display: block; width: 100%; }
+.saida span { position: absolute; left: 0; right: 0; bottom: 8px; width: max-content; margin: auto; padding: 4px 12px; border-radius: 8px; background: #231c00; color: #ffe27a; font-size: 13px; font-weight: 600; }
+.pda { display: flex; flex-direction: column; align-items: center; flex: none; padding: 22px 14px 30px; border-radius: 26px 26px 34px 34px; background: #1b1f27; box-shadow: inset 0 0 0 2px #39404d, 0 18px 40px rgba(6, 18, 52, .35); }
+.pda::before { content: ''; width: 262px; height: 7px; margin-top: -14px; margin-bottom: 9px; border-radius: 4px; background: #000; }
+iframe { display: block; width: 360px; height: 592px; border: 0; border-radius: 6px; background: #f4f6fb; }
+.pc .saida { display: none; }
+.pc .mesa { padding: 20px; }
+.pc .pda { align-self: stretch; flex: 1; padding: 10px; border-radius: 14px; }
+.pc .pda::before { display: none; }
+.pc iframe { width: 100%; height: 100%; flex: 1; }
+
+/* ---------- controles ---------- */
+.painel { display: flex; flex-direction: column; gap: 22px; padding: 26px 26px 34px; overflow: auto; }
+.passos { display: grid; gap: 8px; padding-left: 22px; }
+.passos li::marker { color: var(--azul); font-weight: 700; }
+fieldset { margin: 0; padding: 0; border: 0; }
+legend { padding: 0 0 8px; font-size: 15px; font-weight: 600; }
+.fichas { display: flex; flex-wrap: wrap; gap: 8px; }
+.fichas label { position: relative; }
+.fichas input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.fichas span { display: flex; align-items: center; min-height: 44px; padding: 8px 14px; border: 1px solid var(--linha); border-radius: 11px; font-size: 15px; }
+.fichas input:checked + span { border-color: var(--azul); background: var(--azul-claro); color: var(--azul-tinta); font-weight: 600; }
+.fichas input:focus-visible + span { outline: 3px solid var(--azul); outline-offset: 2px; }
+.dica { padding-top: 8px; color: var(--suave); font-size: 14px; }
+.mensagem { padding: 12px 16px; border-radius: 4px 14px 14px 14px; background: #d9fdd3; color: #0f2410; font-size: 15px; white-space: pre-line; }
+.neutro { min-height: 44px; padding: 8px 16px; border: 1px solid var(--linha); border-radius: 11px; background: none; font-size: 15px; font-weight: 600; }
+.pequeno { color: var(--suave); font-size: 14px; }
+#recado { position: fixed; left: 50%; bottom: 20px; z-index: 9; max-width: min(92vw, 430px); padding: 12px 18px; border-radius: 12px; background: #231c00; color: #fff3c4; font-size: 15px; transform: translateX(-50%); }
+dialog { width: min(92vw, 420px); max-height: 92vh; padding: 0; border: 0; border-radius: 16px; background: #e9edf5; color: #141a26; overflow: auto; }
+dialog::backdrop { background: rgba(8, 14, 30, .6); }
+dialog div { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 10px 10px 18px; background: #e9edf5; font-weight: 600; }
+dialog img { display: block; width: min(100% - 36px, 384px); margin: 4px auto 22px; box-shadow: 0 6px 20px rgba(20, 26, 38, .18); }
+dialog .neutro { border-color: #c3ccdc; background: #fff; }
+
+@media (max-width: 760px) {
+  .aviso { justify-content: flex-start; padding: 5px 8px 5px 12px; }
+  .aviso small { display: none; }
+  .aviso b { flex: 1; line-height: 1.2; }
+  .aviso button { display: block; }
+  main { display: block; position: relative; }
+  .mesa { position: absolute; inset: 0; padding: 0; }
+  .saida { display: none; }
+  .pda, .pc .pda { align-self: stretch; flex: 1; padding: 0; border-radius: 0; box-shadow: none; }
+  .pda::before { display: none; }
+  iframe { flex: 1; width: 100%; height: 100%; border-radius: 0; }
+  .painel { position: absolute; inset: 0; z-index: 2; display: none; padding: 20px 18px 40px; background: var(--fundo); }
+  .aberto .painel { display: flex; }
+  .so-largo { display: none; }
+  h1 { font-size: 27px; }
+}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="aviso">
+  <b>Demonstração</b>
+  <small>Dados inventados. Nada aqui é gravado nem enviado.</small>
+  <button type="button" id="ver-cupom" hidden>Ver cupom</button>
+  <button type="button" id="abrir" aria-expanded="false">Controles</button>
+</div>
+<main>
+  <section class="mesa" aria-label="Aparelho da portaria">
+    <div class="saida" id="saida"><p>PDA da portaria. Toque nele como se fosse o de verdade.</p></div>
+    <div class="pda"><iframe id="aparelho" title="Central de Encomendas, versão nova"></iframe></div>
+  </section>
+  <aside class="painel" aria-label="Controles da demonstração">
+    <h1>Receba uma caixa e dê baixa nela</h1>
+    <ol class="passos">
+      <li>Toque em <b>Receber encomenda</b> e em <b>Fotografar etiqueta</b>. A leitura leva uns 2 segundos, como a de verdade.</li>
+      <li>Confira o morador e toque em <b>Confirmar e imprimir</b>. O cupom sai na hora.</li>
+      <li>Abra <b>Dar baixa</b>. O cupom assinado já está na frente da câmera e é lido sozinho.</li>
+      <li>Toque em <b>O próprio morador</b>. A entrega está registrada.</li>
+    </ol>
+    <h2>Agora teste os casos difíceis</h2>
+    <fieldset><legend>Na frente da câmera, em Receber</legend><div class="fichas" data-campo="etiqueta" data-opcoes="normal:Etiqueta completa|sem_bloco:Sem o bloco|parecido:Nomes parecidos|ilegivel:Ilegível|desconhecido:Pessoa sem cadastro|repetida:Etiqueta repetida"></div></fieldset>
+    <fieldset><legend>Na frente da câmera, em Dar baixa</legend><div class="fichas" data-campo="cupom" data-opcoes="ultima:Cupom da última caixa|outra:Outro cupom|entregue:Cupom já entregue|transportadora:QR de transportadora"></div></fieldset>
+    <fieldset><legend>Internet</legend><div class="fichas" data-campo="internet" data-opcoes="normal:Normal|lenta:Lenta|cai:Cai ao salvar|sem:Sem internet"></div><p class="dica" id="dica-internet" role="status"></p></fieldset>
+    <fieldset><legend>Quem está usando</legend><div class="fichas" data-campo="papel" data-opcoes="portaria:Portaria|gestao:Gestão"></div></fieldset>
+    <fieldset class="so-largo"><legend>Tela</legend><div class="fichas" data-campo="aparelho" data-opcoes="pda:PDA|pc:Computador"></div></fieldset>
+    <fieldset id="de-verdade" hidden><legend>Para testar no PDA</legend>
+      <div class="fichas" data-campo="camera" data-opcoes="simulada:Câmera simulada|aparelho:Câmera de verdade"></div>
+      <div class="fichas" data-campo="impressora" data-opcoes="tela:Cupom só na tela|aparelho:Imprimir de verdade" style="margin-top:8px"></div>
+      <p class="dica">Com a câmera de verdade, fotografe qualquer etiqueta: a leitura devolve um morador inventado. Imprima, assine o cupom e dê baixa nele.</p>
+    </fieldset>
+    <div id="zap" hidden><h2 style="padding-bottom:8px">Última mensagem que sairia no WhatsApp</h2><p class="mensagem" id="mensagem"></p></div>
+    <p class="pequeno">Moradores, telefones, encomendas e mensagens são inventados. A câmera, a leitura, a impressora e o WhatsApp são simulados, com esperas parecidas com as de hoje. Os avisos saem mais depressa aqui do que na vida real.</p>
+    <p><button type="button" class="neutro" id="recomecar">Recomeçar do zero</button></p>
+  </aside>
+</main>
+<div id="recado" role="status" hidden></div>
+<dialog id="cupom" aria-label="Cupom impresso"><div>Cupom que saiu na impressora <button type="button" class="neutro" id="fechar">Fechar</button></div><img alt="Cupom impresso com apartamento, código de retirada, QR e linha para assinatura"></dialog>
+<script src="banco.js"></script>
+<script>
+{
+  const $ = (s) => document.querySelector(s), D = window.DEMO, quadro = $('#aparelho'), saida = $('#saida'), cupom = $('#cupom'), corpo = document.body;
+  const DICAS = {
+    lenta: 'Cada pedido demora quase 2 segundos a mais.',
+    cai: 'A caixa ou a baixa é gravada, mas a resposta se perde. Veja que nada sai repetido.',
+    sem: 'Nenhum pedido chega. Volte para Normal e veja a tela retomar sozinha.',
+  };
+  for (const c of document.querySelectorAll('.fichas'))
+    for (const o of c.dataset.opcoes.split('|')) {
+      const [valor, texto] = o.split(':'), l = document.createElement('label'), i = document.createElement('input'), t = document.createElement('span');
+      Object.assign(i, { type: 'radio', name: c.dataset.campo, value: valor, id: c.dataset.campo + '-' + valor });
+      t.textContent = texto;
+      l.append(i, t);
+      c.append(l);
+      i.addEventListener('change', () => escolher(c.dataset.campo, valor));
+    }
+  function escolher(campo, valor) {
+    if (campo === 'etiqueta') D.proximaEtiqueta(valor);
+    else D.mudar({ [campo]: valor });
+    if (campo === 'papel' || campo === 'aparelho') quadro.contentWindow.location.reload(); // valem desde a abertura da página
+    if (campo === 'internet' && valor === 'normal') quadro.contentWindow.dispatchEvent(new Event('online'));
+  }
+  function pintar() {
+    for (const i of document.querySelectorAll('.fichas input')) i.checked = D.cfg[i.name] === i.value;
+    corpo.classList.toggle('pc', D.cfg.aparelho === 'pc');
+    $('#dica-internet').textContent = DICAS[D.cfg.internet] || '';
+  }
+  let relogio;
+  const recado = (t) => { $('#recado').textContent = t; $('#recado').hidden = false; clearTimeout(relogio); relogio = setTimeout(() => ($('#recado').hidden = true), 4500); };
+  const verCupom = () => { cupom.showModal(); };
+  D.ouvir((oque, x) => {
+    if (oque === 'controles') pintar();
+    if (oque === 'recado') recado(x);
+    if (oque === 'mensagem') { $('#zap').hidden = false; $('#mensagem').textContent = x; }
+    if (oque === 'cupom') {
+      cupom.querySelector('img').src = x;
+      $('#ver-cupom').hidden = false;
+      const b = document.createElement('button'), i = document.createElement('img'), s = document.createElement('span');
+      Object.assign(b, { type: 'button', className: 'sai', ariaLabel: 'Ver o cupom inteiro' });
+      Object.assign(i, { src: x, alt: '' });
+      s.textContent = 'Ver inteiro';
+      b.append(i, s);
+      b.addEventListener('click', verCupom);
+      saida.replaceChildren(b);
+    }
+  });
+  $('#ver-cupom').addEventListener('click', verCupom);
+  $('#fechar').addEventListener('click', () => cupom.close());
+  cupom.addEventListener('click', (e) => { if (e.target === cupom) cupom.close(); });
+  const painel = (sim) => { corpo.classList.toggle('aberto', sim); $('#abrir').textContent = sim ? 'Voltar ao aparelho' : 'Controles'; $('#abrir').setAttribute('aria-expanded', sim); };
+  $('#abrir').addEventListener('click', () => painel(!corpo.classList.contains('aberto')));
+  $('#recomecar').addEventListener('click', () => { D.recomecar(); painel(false); quadro.contentWindow.location.replace('aparelho.html'); recado('Tudo voltou ao começo.'); });
+  $('#de-verdade').hidden = window.top !== window || !/Android/.test(navigator.userAgent); // câmera e impressora reais só fazem sentido no próprio PDA
+  pintar();
+  quadro.src = 'aparelho.html';
+}
+</script>
+</body>
+</html>
