@@ -1,0 +1,238 @@
+// Receber encomenda, pela tela, com tudo funcionando. Uso: node --test testes/telas/receber.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { montar, semErros, PC } from './apoio.mjs';
+const T = await montar('receber'),
+  { sim } = T,
+  L = await T.lote(),
+  caixa = (tipo, n = 0) => L.filter((c) => c.tipo === tipo)[n],
+  p = await T.aparelho({ tela: 'receber' });
+const total = () => T.numero('select count(*) from encomendas'),
+  gravada = (cod) =>
+    T.uma(
+      `select e.id, e.morador_id, e.transportadora, e.codigo_rastreio, e.peso, e.observacoes, e.status, e.impresso, e.foto_url from encomendas e where e.codigo_retirada='${cod}' and e.status<>'retirada'`,
+    ),
+  outra = async () => {
+    await p.getByRole('button', { name: 'Outra foto' }).click();
+    await p.locator('#tela-receber .disparo').waitFor();
+  };
+test.beforeEach(() => T.limpo(p));
+
+test('uma caixa: fotografar, conferir, confirmar; cupom sai uma vez e a câmera volta para a próxima', async () => {
+  const c = caixa('completa'),
+    n = await total(),
+    imp = p.impressoes.length;
+  await T.fotografar(p, c.ia);
+  assert.match(
+    await p.locator('#tela-receber .escolhido').innerText(),
+    new RegExp(`${c.morador.apartamento}\\s+Bl ${c.morador.bloco}[\\s\\S]+${c.morador.nome}`),
+  );
+  const cod = await T.confirmar(p);
+  await p.locator('#tela-receber .disparo').waitFor();
+  const g = await gravada(cod);
+  assert.equal(g.morador_id, c.morador.id);
+  assert.equal(g.codigo_rastreio, c.ia.rastreio);
+  assert.equal(g.status, 'recebida');
+  assert.equal(await total(), n + 1);
+  await T.ate(async () => (await gravada(cod)).impresso === 't' || (await gravada(cod)).impresso === true);
+  const f = await T.ate(async () => (await gravada(cod)).foto_url);
+  assert.ok(f.startsWith('recebimento/'));
+  assert.ok(sim.arquivos.get(f).length > 5000);
+  await T.ate(() => p.impressoes.length > imp);
+  await sim.espera(600);
+  assert.equal(p.impressoes.length, imp + 1, 'o cupom deveria sair uma vez só');
+});
+test('três em sequência, sem baixar a lista inteira entre elas', async () => {
+  const n = await total(),
+    i = sim.registro.length;
+  for (let k = 1; k <= 3; k++) {
+    const c = caixa('completa', k);
+    await T.fotografar(p, c.ia);
+    assert.equal((await gravada(await T.confirmar(p))).morador_id, c.morador.id);
+  }
+  assert.equal(await total(), n + 3);
+  await sim.espera(3000);
+  const v = sim.registro.slice(i).filter((r) => r.metodo === 'POST' && /v2_(abrir|atualizar)/.test(r.rota));
+  assert.ok(v.length > 0);
+  assert.ok(
+    v.every((r) => r.bruto < 25_000),
+    'baixou a lista inteira: ' + v.map((r) => r.bruto),
+  ); // só o que mudou
+});
+test('leitura repetida da mesma caixa: pergunta; "é a mesma" não grava de novo', async () => {
+  const c = caixa('completa', 1),
+    n = await total();
+  await T.fotografar(p, c.ia);
+  assert.equal(await p.locator('#tela-receber .barra .acao.grande').isVisible(), false);
+  await p.getByRole('button', { name: 'É a mesma caixa' }).click();
+  await p.locator('#tela-receber .disparo').waitFor();
+  assert.equal(await total(), n);
+});
+test('duas caixas de verdade com o mesmo rastreio: "é outra caixa" grava as duas', async () => {
+  const c = caixa('completa', 1),
+    n = await total();
+  await T.fotografar(p, c.ia);
+  await T.confirmar(p, p.getByRole('button', { name: 'É outra caixa' }));
+  assert.equal(await total(), n + 1);
+  assert.equal(
+    await T.numero(`select count(distinct codigo_retirada) from encomendas where codigo_rastreio='${c.ia.rastreio}'`),
+    2,
+  );
+});
+test('outra caixa para o mesmo morador entra direto, avisando que já há encomenda esperando', async () => {
+  const c = caixa('mesmo morador, outra caixa');
+  await T.fotografar(p, { ...c.ia, rastreio: '' });
+  await T.confirmar(p);
+  await T.fotografar(p, c.ia);
+  assert.match(await p.locator('#tela-receber .info').innerText(), /já tem \d+ encomendas? esperando/);
+  assert.equal((await gravada(await T.confirmar(p))).morador_id, c.morador.id);
+});
+test('nome abreviado e etiqueta sem bloco: só preseleciona se sobrar uma pessoa', async () => {
+  for (const c of [caixa('nome abreviado'), caixa('sem bloco na etiqueta')]) {
+    await T.fotografar(p, c.ia);
+    const certo = p.locator('#tela-receber .escolhido');
+    if (!(await certo.count()))
+      await p.locator('#tela-receber .sugestoes .resultado', { hasText: c.morador.nome }).click();
+    assert.match(await certo.innerText(), new RegExp(c.morador.nome));
+    assert.equal((await gravada(await T.confirmar(p))).morador_id, c.morador.id);
+  }
+});
+test('nomes parecidos em apartamentos diferentes: vale o apartamento da etiqueta', async () => {
+  const c = caixa('nomes parecidos');
+  await T.fotografar(p, c.ia);
+  assert.equal((await gravada(await T.confirmar(p))).morador_id, c.morador.id);
+});
+test('nome que não é do apartamento: não escolhe ninguém sozinho', async () => {
+  const c = caixa('nome não cadastrado');
+  await T.fotografar(p, c.ia);
+  assert.equal(await p.locator('#tela-receber .escolhido').count(), 0);
+  assert.ok(await p.locator('#tela-receber .barra .acao.grande').isDisabled());
+  assert.match(await p.locator('#tela-receber .sugestoes .rotulo').innerText(), /não está no cadastro do apartamento/);
+  await outra();
+});
+test('etiqueta ilegível: busca pelo apartamento e grava', async () => {
+  const c = caixa('ilegível'),
+    m = c.morador;
+  await T.fotografar(p, c.ia);
+  assert.match(await p.locator('#tela-receber .leitura').innerText(), /ilegível/);
+  await p.fill('#tela-receber .busca input', m.apartamento);
+  await p.locator('#tela-receber .busca .resultado', { hasText: m.nome }).filter({ hasText: m.bloco }).first().click();
+  assert.equal((await gravada(await T.confirmar(p))).morador_id, m.id);
+});
+test('leitura fora do ar: avisa sem termo técnico, deixa buscar à mão e tentar ler de novo', async () => {
+  const c = caixa('completa', 4);
+  await T.fotografar(p, { erro: 'IA indisponível (HTTP 503) quota' });
+  const t = await p.locator('#tela-receber .leitura').innerText();
+  assert.match(t, /Não consegui ler a etiqueta/);
+  assert.doesNotMatch(t, /IA|HTTP|quota/);
+  sim.cfg.ia.push({ dados: c.ia });
+  await p.getByRole('button', { name: 'Tentar ler de novo' }).click();
+  await p.locator('#tela-receber .escolhido').waitFor();
+  assert.equal((await gravada(await T.confirmar(p))).morador_id, c.morador.id);
+});
+test('morador escolhido antes da leitura terminar não é trocado por ela; a diferença é avisada', async () => {
+  const c = caixa('completa', 5),
+    outro = caixa('completa', 6).morador;
+  await T.fotografar(p, { dados: c.ia, ms: 1500 }, { esperar: false });
+  await p.locator('#tela-receber .leitura').waitFor();
+  await p.fill('#tela-receber .busca input', outro.nome);
+  await p.locator('#tela-receber .busca .resultado', { hasText: outro.nome }).first().click();
+  await p.locator('#tela-receber .leitura .selo.verde').waitFor();
+  assert.match(await p.locator('#tela-receber .escolhido').innerText(), new RegExp(outro.nome));
+  const al = p.locator('#tela-receber .alerta').first();
+  assert.match(await al.innerText(), new RegExp(`parece ser de ${c.morador.nome}`));
+  await al.getByRole('button', { name: 'Trocar' }).click();
+  assert.match(await p.locator('#tela-receber .escolhido').innerText(), new RegExp(c.morador.nome));
+  await outra();
+});
+test('transportadora, rastreio, peso e observação corrigidos à mão são os que valem', async () => {
+  const c = caixa('completa', 7);
+  await T.fotografar(p, c.ia);
+  await p.getByRole('button', { name: 'Editar' }).click();
+  await p.locator('#tela-receber .chip', { hasText: 'Outra…' }).click();
+  await p.fill('[aria-label="Outra transportadora"]', 'Entrega Fictícia');
+  await p.getByLabel('Código de rastreio').fill('XX123456789YY');
+  await p.getByLabel('Peso').fill('2,5');
+  await p.getByLabel('Observações').fill('caixa grande');
+  const g = await gravada(await T.confirmar(p));
+  assert.deepEqual(
+    [g.transportadora, g.codigo_rastreio, +g.peso, g.observacoes],
+    ['Entrega Fictícia', 'XX123456789YY', 2.5, 'caixa grande'],
+  );
+});
+test('toque triplo em Confirmar grava uma vez só', async () => {
+  const c = caixa('completa', 8),
+    n = await total();
+  await T.fotografar(p, c.ia);
+  const antes = await T.naFaixa(p);
+  await p.evaluate(() => {
+    const b = document.querySelector('#tela-receber .barra .acao.grande');
+    b.click();
+    b.click();
+    b.click();
+  });
+  await T.registrada(p, antes);
+  await sim.espera(300);
+  assert.equal(await total(), n + 1);
+});
+test('"Trocar" vale: uma atualização automática não devolve o morador recusado nem apaga o que está sendo digitado', async () => {
+  const c = caixa('completa', 9);
+  await T.fotografar(p, c.ia);
+  await p.locator('#tela-receber .escolhido').getByRole('button', { name: 'Trocar' }).click();
+  await p.fill('#tela-receber .busca input', '10');
+  await sim.sql(`update moradores set updated_at=now() where id='${c.morador.id}'; select 1`);
+  const i = sim.registro.length;
+  await p.evaluate(() => dispatchEvent(new Event('online')));
+  await T.ate(() => sim.registro.slice(i).some((r) => /v2_atualizar/.test(r.rota) && r.metodo === 'POST' && r.fim));
+  await sim.espera(300);
+  assert.equal(await p.locator('#tela-receber .escolhido').count(), 0);
+  assert.equal(await p.locator('#tela-receber .busca input').inputValue(), '10');
+  await outra();
+});
+test('no computador: escolher a foto da etiqueta e apertar Enter', async () => {
+  const c = caixa('completa', 10),
+    pc = await T.aparelho({ perfil: PC, tela: 'receber' });
+  sim.cfg.ia.push({ dados: c.ia });
+  const [f] = await Promise.all([
+    pc.waitForEvent('filechooser'),
+    pc.getByRole('button', { name: 'Escolher foto da etiqueta' }).click(),
+  ]);
+  await f.setFiles({ name: 'etiqueta.jpg', mimeType: 'image/jpeg', buffer: await T.fotoDaEtiqueta() });
+  await pc.locator('#tela-receber .escolhido', { hasText: c.morador.nome }).waitFor();
+  await T.ate(() => pc.evaluate(() => /Confirmar/.test(document.activeElement.textContent)));
+  await pc.keyboard.press('Enter');
+  assert.equal((await gravada(await T.registrada(pc))).morador_id, c.morador.id);
+  semErros(assert, pc);
+});
+test('no computador, só com o teclado: buscar, Enter, Enter', async () => {
+  const pc = await T.aparelho({ perfil: PC, tela: 'receber' }),
+    m = caixa('completa', 3).morador,
+    naBusca = () => pc.evaluate(() => !!document.activeElement.closest('.busca'));
+  await T.ate(naBusca);
+  await pc.keyboard.type(`${m.apartamento} ${m.bloco} ${m.nome.split(' ')[0]}`);
+  await pc.keyboard.press('Enter');
+  await pc.locator('#tela-receber .escolhido').waitFor();
+  await pc.keyboard.press('Enter');
+  const g = await gravada(await T.registrada(pc));
+  assert.equal(g.morador_id, m.id);
+  assert.ok(g.impresso === 'f' || g.impresso === false);
+  assert.match(await pc.locator('#tela-receber .faixa').innerText(), /Imprima no PDA/);
+  await T.ate(naBusca);
+  semErros(assert, pc);
+});
+test('morador recém-cadastrado pela Gestão é reconhecido na próxima etiqueta', async () => {
+  await sim.sql(
+    `insert into moradores(nome,apartamento,bloco,telefone,nome_normalizado,ativo) values ('Novo Morador Ficticio','808','04','11 90000-0000','novo morador ficticio',true); select 1`,
+  );
+  await T.fotografar(p, {
+    nome: 'NOVO MORADOR FICTICIO',
+    apartamento: '808',
+    bloco: '04',
+    transportadora: '',
+    rastreio: '',
+  });
+  await p.locator('#tela-receber .escolhido', { hasText: 'Novo Morador Ficticio' }).waitFor();
+  await outra();
+});
+test('nenhum erro na página nem no console', () => semErros(assert, p));
+test.after(T.fechar);

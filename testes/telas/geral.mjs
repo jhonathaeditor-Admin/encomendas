@@ -1,0 +1,245 @@
+// Entrada, permissões, navegação, tela pequena e dados guardados no aparelho. Uso: node --test testes/telas/geral.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { montar, semErros, PC, PDA, SITE } from './apoio.mjs';
+const T = await montar('geral'),
+  { sim } = T,
+  V2 = `https://${SITE}/encomendas/v2/`,
+  p = await T.aparelho({ quem: null }),
+  numeros = (x) => x.locator('.numero b').allInnerTexts();
+
+test('senha errada: explica em português e não guarda a senha na tela depois de entrar', async () => {
+  await p.fill('#email', 'portaria@teste.local');
+  await p.fill('#senha', 'errada');
+  await p.press('#senha', 'Enter');
+  await p.locator('#entrada-aviso', { hasText: 'E-mail ou senha inválidos.' }).waitFor();
+  await T.entrar(p, 'portaria');
+  assert.equal(await p.inputValue('#senha'), '');
+});
+test('primeira carga sem internet: não mostra zeros, avisa, e carrega sozinha quando volta', async () => {
+  sim.cfg.falhas = [{ rota: 'POST .*v2_abrir', modo: 'nao-chega' }];
+  await p.reload();
+  await p.locator('#conexao', { hasText: 'Não consegui carregar os dados' }).waitFor();
+  assert.ok((await numeros(p)).every((x) => x === '…'));
+  assert.equal(await p.locator('#entrada').isVisible(), false, 'pediu login por falta de internet');
+  await T.ir(p, 'encomendas');
+  assert.doesNotMatch(await p.locator('#tela-encomendas').innerText(), /Nenhuma encomenda|0 encomendas/);
+  await T.ir(p, 'moradores');
+  await p.locator('#tela-moradores').waitFor();
+  assert.doesNotMatch(await p.locator('#tela-moradores').innerText(), /Nenhum morador|0 moradores/);
+  sim.cfg.falhas = [];
+  await T.pronta(p);
+  await T.ir(p, 'inicio');
+  assert.match((await numeros(p))[0], /\d/);
+  await p.locator('#conexao').waitFor({ state: 'hidden' });
+});
+test('recarregar mantém a pessoa dentro e na mesma tela', async () => {
+  await T.ir(p, 'moradores');
+  await p.reload();
+  await T.pronta(p);
+  assert.equal(await p.evaluate(() => document.body.dataset.tela), 'moradores');
+});
+test('Voltar do Android: fecha a janela aberta, depois volta ao Início', async () => {
+  await T.ir(p, 'inicio');
+  await p.goto(V2);
+  await T.pronta(p);
+  await p.locator('nav a', { hasText: 'Encomendas' }).click();
+  await p.locator('#tela-encomendas .item').first().getByRole('button', { name: 'Histórico' }).click();
+  await p.locator('dialog[open]').waitFor();
+  await p.goBack();
+  await p.locator('dialog[open]').waitFor({ state: 'detached' });
+  assert.equal(await p.evaluate(() => document.body.dataset.tela), 'encomendas');
+  await p.goBack();
+  await T.ate(() => p.evaluate(() => document.body.dataset.tela === 'inicio'));
+});
+test('endereço com sessão de outra pessoa não troca a conta', async () => {
+  const quem = await p.evaluate(
+    () => JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.endsWith('-auth-token')))).user.email,
+  );
+  await p.goto(V2 + '#access_token=abc.def.ghi&refresh_token=xyz&type=magiclink&expires_in=3600&token_type=bearer');
+  await p.reload();
+  await T.pronta(p);
+  assert.equal(
+    await p.evaluate(
+      () =>
+        JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.endsWith('-auth-token')))).user.email,
+    ),
+    quem,
+  );
+});
+test('conta sem perfil: não vê nada e recebe explicação', async () => {
+  const [u] = await sim.sql(`select id, papel from perfis where papel='gestao' limit 1`);
+  await sim.sql(`delete from perfis where id='${u.id}'; select 1`);
+  const x = await T.aparelho({ quem: null });
+  await x.fill('#email', 'gestao@teste.local');
+  await x.fill('#senha', 'teste123');
+  await x.press('#senha', 'Enter');
+  await x.getByRole('button', { name: 'Entrar com outra conta' }).waitFor();
+  assert.doesNotMatch(await x.locator('main').innerText(), /\d{3,}|permission|42501/i);
+  await sim.sql(`insert into perfis(id, papel) values ('${u.id}', 'gestao'); select 1`);
+});
+test('Portaria não alcança pela internet o que é da Gestão, mesmo sem usar a tela', async () => {
+  const r = await p.evaluate(async () => {
+    const s = await import('./servidor.js'),
+      v = {};
+    for (const [f, a] of [
+      ['v2_excluir', { p_id: crypto.randomUUID(), p_encomenda_id: crypto.randomUUID() }],
+      ['v2_salvar_morador', { p_id: null, p_nome: 'X', p_apartamento: '1' }],
+      ['v2_importar_moradores', { p_linhas: [] }],
+      ['v2_proximo_aviso', { p_trabalhador: crypto.randomUUID() }],
+    ])
+      v[f] = await s.rpc(f, a).then(
+        () => 'passou',
+        (e) => e.tipo,
+      );
+    return v;
+  });
+  assert.deepEqual(r, {
+    v2_excluir: 'acesso',
+    v2_salvar_morador: 'acesso',
+    v2_importar_moradores: 'acesso',
+    v2_proximo_aviso: 'acesso',
+  });
+});
+test('nada passa da largura da tela, nem com nomes enormes; botões grandes o bastante para o dedo', async () => {
+  const [e] = await T.pendentes(1);
+  await sim.sql(
+    `update moradores set nome='Maria Aparecida das Dores Fictícia de Albuquerque Montenegro Cavalcanti Vasconcelos Junior Neta' where id='${e.morador_id}'; update encomendas set transportadora='Transportadora Fictícia com Nome Muito Comprido Mesmo', codigo_rastreio='RASTREIOENORMESEMESPACOS1234567890ABCDEFGHIJKLMNOP', observacoes='observação comprida sem fim '||repeat('x',90) where id='${e.id}'; select 1`,
+  );
+  const [f] = await T.fotosDosCupons([e.id]);
+  for (const [w, alt] of [
+    [320, 480],
+    [360, 592],
+    [412, 780],
+    [768, 900],
+    [1366, 700],
+  ]) {
+    const x = await T.aparelho({ perfil: { ...(w < 700 ? PDA : PC), viewport: { width: w, height: alt } } }),
+      conferir = async (onde) => {
+        const r = await x.evaluate(() => {
+          const l = document.documentElement.clientWidth,
+            fora = [...document.querySelectorAll('body *')]
+              .filter((n) => {
+                const b = n.getBoundingClientRect();
+                return b.width && b.right > l + 1 && !n.closest('.rolar, svg, .visor, [hidden]');
+              })
+              .slice(0, 3)
+              .map((n) => n.className || n.tagName),
+            pequenos = [...document.querySelectorAll('.acao, .disparo, nav a, .resultado, .tarefa, .numero')]
+              .filter((n) => {
+                const b = n.getBoundingClientRect();
+                return b.width && b.height < 40;
+              })
+              .map((n) => n.textContent.trim().slice(0, 20));
+          return { rola: document.documentElement.scrollWidth - l, fora, pequenos };
+        });
+        assert.deepEqual(r, { rola: 0, fora: [], pequenos: [] }, `${onde} em ${w}px`);
+      };
+    await conferir('início');
+    for (const t of ['encomendas', 'avisos', 'moradores', 'relatorios', 'mais', 'receber', 'baixa']) {
+      await T.ir(x, t);
+      await x.locator(t === 'mais' ? '.opcao >> nth=0' : '#tela-' + t).waitFor();
+      if (t === 'encomendas') {
+        await x.fill('#tela-encomendas .busca input', e.codigo);
+        await x.locator('#tela-encomendas .item', { hasText: e.codigo }).waitFor();
+      }
+      await conferir(t);
+    }
+    if (w < 700) {
+      await T.mostrarFoto(x, f);
+      await x.locator('.entrega').waitFor();
+      await conferir('baixa aberta');
+    }
+    semErros(assert, x);
+    await x.context().close();
+  }
+});
+test('com o teclado do PDA aberto, a busca e os resultados continuam visíveis', async () => {
+  const x = await T.aparelho({ tela: 'receber' }),
+    [e] = await T.pendentes(1);
+  await x.setViewportSize({ width: 360, height: 300 });
+  await x.locator('#tela-receber .busca input').click();
+  await x.fill('#tela-receber .busca input', e.apartamento);
+  const r = x.locator('#tela-receber .resultado').first();
+  await r.waitFor();
+  const [a, b] = await Promise.all([x.locator('#tela-receber .busca input').boundingBox(), r.boundingBox()]);
+  assert.ok(a.y >= 0 && a.y + a.height <= 300, `campo em ${Math.round(a.y)}`);
+  assert.ok(b.y + b.height <= 300, `primeiro resultado em ${Math.round(b.y)}`);
+  await x.context().close();
+});
+test('só com o teclado: foco sempre visível e tudo alcançável', async () => {
+  const x = await T.aparelho({ perfil: PC, tela: 'encomendas' });
+  await x.locator('#tela-encomendas .item').first().waitFor();
+  const vistos = new Set();
+  for (let i = 0; i < 24; i++) {
+    await x.keyboard.press('Tab');
+    const v = await x.evaluate(() => {
+      const e = document.activeElement,
+        s = getComputedStyle(e),
+        c = e.closest('.busca-campo');
+      return {
+        nome: (e.getAttribute('aria-label') || e.textContent).trim(),
+        foco: s.outlineStyle !== 'none' || (c && getComputedStyle(c).boxShadow !== 'none') || s.boxShadow !== 'none',
+      };
+    });
+    assert.ok(v.nome, 'elemento sem nome');
+    assert.ok(v.foco, `sem foco visível: ${v.nome}`);
+    vistos.add(v.nome);
+  }
+  assert.ok(vistos.has('Dar baixa'));
+  await x.context().close();
+});
+test('todo botão, campo e imagem tem nome para o leitor de tela', async () => {
+  for (const t of ['inicio', 'receber', 'baixa', 'encomendas', 'avisos', 'moradores', 'relatorios']) {
+    await T.ir(p, t);
+    await sim.espera(250);
+    const sem = await p.evaluate(() =>
+      [...document.querySelectorAll('button, a, input, select, img')]
+        .filter(
+          (e) =>
+            e.offsetParent &&
+            !(
+              e.getAttribute('aria-label') ||
+              e.textContent.trim() ||
+              (e.alt != null && e.tagName === 'IMG') ||
+              e.labels?.length ||
+              e.title
+            ),
+        )
+        .map((e) => e.outerHTML.slice(0, 120)),
+    );
+    assert.deepEqual(sem, [], t);
+  }
+});
+test('Sair funciona sem internet, só neste aparelho, e não deixa dados de moradores guardados', async () => {
+  const outro = await T.aparelho();
+  await T.ir(p, 'encomendas');
+  sim.cfg.falhas = [{ rota: '/auth/v1/logout', modo: 'nao-chega' }];
+  await p.locator('#sair').click();
+  await p.locator('dialog[open]').getByRole('button', { name: 'Sair' }).click();
+  await p.locator('#entrada').waitFor();
+  await p.waitForFunction(() => document.readyState === 'complete');
+  sim.cfg.falhas = [];
+  const g = await p.evaluate(async () => {
+    const v = { ...localStorage, ...sessionStorage },
+      b = await new Promise((ok) => {
+        const r = indexedDB.open('central-v2');
+        r.onsuccess = () => ok(r.result);
+      });
+    for (const l of b.objectStoreNames)
+      v[l] = await new Promise((ok) => {
+        const r = b.transaction(l).objectStore(l).getAll();
+        r.onsuccess = () => ok(r.result.length);
+      });
+    v.caches = (await caches.keys()).length;
+    return v;
+  });
+  assert.deepEqual({ fotos: g.fotos, operacoes: g.operacoes, caches: g.caches }, { fotos: 0, operacoes: 0, caches: 0 });
+  assert.ok(!Object.keys(g).some((k) => /auth/.test(k)));
+  assert.doesNotMatch(JSON.stringify(g), /@teste|apartamento|nome/);
+  await outro.reload();
+  await T.pronta(outro);
+  semErros(assert, outro);
+});
+test('nenhum erro na página nem no console', () => semErros(assert, p));
+test.after(T.fechar);
