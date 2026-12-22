@@ -91,8 +91,8 @@ let caixa = nova(),
 const vazia = (c) => !c.foto && !c.lendo && !c.morador && !c.pedido; // com pedido feito, já é uma caixa em andamento
 /** O pedido já saiu (ou pode ter sido gravado): trocar o morador agora mudaria só a tela, não a gravação. */
 const presa = (c) => c.situacao === 'salvando' || c.situacao === 'sem-resposta' || c.terminando;
-/** Já tem morador, mas ainda dá para fotografar a etiqueta. */
-const faltaFoto = (c) => !!c.morador && !c.foto && !c.lendo && !c.pedido;
+/** Caixa começada sem foto (morador escolhido à mão): ainda dá para fotografar a etiqueta. */
+const faltaFoto = (c) => !vazia(c) && !c.foto && !c.lendo && !presa(c);
 function recomecar() {
   if (caixa.mini) URL.revokeObjectURL(caixa.mini);
   caixa = nova();
@@ -213,7 +213,7 @@ function pintarVisor() {
 
 // ---------- foto e leitura da etiqueta ----------
 async function fotografar(fonte) {
-  const antes = faltaFoto(caixa) && caixa.por === 'porteiro' ? caixa : null; // escolheu o morador primeiro: a escolha fica
+  const antes = faltaFoto(caixa) && caixa.por === 'porteiro' && !caixa.pedido ? caixa : null; // escolheu o morador primeiro: a escolha fica
   recomecar();
   const c = caixa;
   if (antes)
@@ -385,8 +385,12 @@ function insistir() {
     }
   }, espera);
 }
+/** Devolve true se a caixa ficou gravada; false se ainda falta uma decisão do porteiro. */
 function concluir(c, r) {
   tirarMensagem('caixa');
+  clearTimeout(relogio);
+  vezes = 0;
+  mudouSozinha();
   if (r.situacao === 'gravada' || r.situacao === 'ja_gravada') {
     encerrarOperacao(c, true);
     mudou(r.encomenda);
@@ -397,7 +401,7 @@ function concluir(c, r) {
     else pintar();
     if (!r.encomenda.impresso) imprimirUltima(true); // já pode ter sido impressa por Encomendas enquanto a resposta não vinha
     if (!toque && aberta) busca.focar();
-    return;
+    return true;
   }
   encerrarOperacao(c, false);
   c.situacao = 'aberta';
@@ -413,6 +417,7 @@ function concluir(c, r) {
     c.erro = 'O registro desta caixa foi excluído pela Gestão. Confirme de novo só se ela for mesmo entrar.';
   }
   pintar();
+  return false;
 }
 function deixarParaDepois() {
   semConfirmar.push(caixa);
@@ -486,9 +491,10 @@ function tinhaGravado(c, e) {
 }
 async function resolver(c, botao) {
   botao.disabled = true;
+  c.erro = ''; // o da tentativa anterior
+  c.repetida = null;
   try {
-    concluir(c, await gravar('v2_registrar', { ...c.pedido, p_ha: haSegundos(c.confirmadaEm) }));
-    if (c.repetida || c.erro) assumir(c);
+    if (!concluir(c, await gravar('v2_registrar', { ...c.pedido, p_ha: haSegundos(c.confirmadaEm) }))) assumir(c);
   } catch (e) {
     botao.disabled = false;
     mensagem(explicar(e), 'erro', { chave: 'resolver' });

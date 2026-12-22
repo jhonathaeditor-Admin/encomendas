@@ -14,8 +14,11 @@ export class Porteiro {
     this.humano += ms;
     if (this.ritmo) await this.pag.waitForTimeout(ms * this.ritmo);
   }
-  conferir() {
-    return this.pausa(HUMANO.conferir);
+  /** Ninguém toca no mesmo instante em que a tela muda sozinha, e a versão 2 ignora um toque assim (menos de 0,4 s).
+   *  Por isso, mesmo sem imitar o ritmo da pessoa, espera um pouco. Isto não entra em nenhum tempo medido. */
+  async conferir() {
+    await this.pausa(HUMANO.conferir);
+    if (!this.ritmo) await this.pag.waitForTimeout(450);
   }
   /** Espera a tela permitir a próxima ação; o tempo parado conta como espera. */
   async aguardar(fn, limite = 20000) {

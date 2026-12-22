@@ -64,6 +64,8 @@ test('deixar para depois: a próxima caixa segue, e a duvidosa é resolvida sem 
   assert.equal((await gravada(await T.registrada(p, antes))).morador_id, a.morador.id);
   assert.equal(await total(), n + 2);
   assert.equal(await p.locator('#tela-receber .alerta.forte').count(), 0);
+  assert.equal(await p.locator('#tela-receber .escolhido').count(), 0, 'a caixa já gravada voltou para a tela');
+  assert.equal(await p.locator('#tela-receber .disparo').isVisible(), true);
 });
 test('página fechada depois de gravar e antes da resposta: ao reabrir, mostra o código e recupera a foto', async () => {
   const c = L[5],

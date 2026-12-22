@@ -168,7 +168,7 @@ async function carregar() {
     return agendar();
   }
   if (e.tipo === 'sessao') return;
-  if (semAcesso(e)) return impedido(e);
+  if (semAcesso(e) && (!estado.pronto || falhas >= 2)) return impedido(e); // com a página em uso, só depois de três recusas seguidas: há uma caixa na tela
   relogio = setTimeout(carregar, Math.min(30_000, 2000 * 2 ** Math.min(4, falhas++)));
 }
 const agendar = () => {
