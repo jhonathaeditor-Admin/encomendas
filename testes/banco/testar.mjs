@@ -848,20 +848,28 @@ t('parar cancela o que falta; pausa longa a cada N mensagens', async () => {
   igual((await servidor(w)).acao, 'fim');
 });
 t('reaviso: só 7 dias ou mais e nunca duas vezes no mesmo dia, mesmo que a página atual tenha avisado', async () => {
-  const n = +(await um(
-      `select count(*) from encomendas e join moradores m on m.id=e.morador_id where e.status<>'retirada' and e.recebida_em<=now()-interval '7 days' and central.telefone_wa(m.telefone) is not null`,
-    )),
-    [e] = await sql(
-      `select e.id from encomendas e join moradores m on m.id=e.morador_id where e.status<>'retirada' and e.recebida_em<=now()-interval '7 days' and central.telefone_wa(m.telefone) is not null limit 1`,
+  const paradas = `encomendas e join moradores m on m.id=e.morador_id where e.status<>'retirada' and e.recebida_em<=now()-interval '7 days'`,
+    comFone = `${paradas} and central.telefone_wa(m.telefone) is not null`,
+    recente = `exists (select 1 from notificacoes n where n.encomenda_id=e.id and n.status_envio<>'falha' and n.enviada_em>now()-interval '20 hours')`;
+  // duas avisadas há uma hora: uma de quem tem telefone e outra de quem não tem
+  for (const quais of [comFone, `${paradas} and central.telefone_wa(m.telefone) is null`])
+    await sql(
+      `insert into notificacoes(encomenda_id,status_envio,enviada_em) select e.id,'enviada',now()-interval '1 hour' from ${quais} limit 1 returning 1`,
     );
-  await sql(
-    `insert into notificacoes(encomenda_id,status_envio,enviada_em) values ('${e.id}','enviada',now()-interval '1 hour'); select 1`,
+  const faltam = +(await um(`select count(*) from ${comFone} and not ${recente}`)),
+    r = await rpc('portaria', 'v2_avisar', { p_tipo: 'reaviso', p_fora_de_hora: true });
+  vale(
+    faltam > 0 && faltam < +(await um(`select count(*) from ${comFone}`)),
+    'faltou uma avisada há pouco para este teste',
   );
-  const jaHoje = +(await um(
-    `select count(distinct e.id) from encomendas e join notificacoes n on n.encomenda_id=e.id where e.status<>'retirada' and e.recebida_em<=now()-interval '7 days' and n.status_envio<>'falha' and n.enviada_em>now()-interval '20 hours'`,
-  ));
-  const r = await rpc('portaria', 'v2_avisar', { p_tipo: 'reaviso', p_fora_de_hora: true });
-  igual(r.postos, n - jaHoje);
+  igual(r.postos, faltam);
+  igual(
+    await um(
+      `select count(*) from ${paradas} and ${recente} and exists (select 1 from avisos_fila f where f.encomenda_id=e.id and f.situacao='na_fila')`,
+    ),
+    '0',
+    'avisada há pouco e posta de novo na fila',
+  );
   await rpc('portaria', 'v2_parar_avisos');
 });
 t('"avisar todos" não repete um aviso incerto; só reenvia se o porteiro mandar', async () => {
