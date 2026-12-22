@@ -96,6 +96,13 @@ test('sugestões: primeiro a unidade da etiqueta, sem confundir Ana com Mariana 
   assert.equal(lista('MARIA SOUZA', '104', '')[0], 'Maria Aparecida Lima Souza');
   assert.equal(lista('UNICA PESSOA', '999', '9')[0], 'Única Pessoa');
 });
+test('sem o bloco na etiqueta, aparecem todos os moradores daquele número', () => {
+  const muitos = Array.from({ length: 16 }, (_, i) =>
+    preparar({ id: 'n' + i, nome: `Pessoa ${i}`, apartamento: '804', bloco: '0' + (1 + (i % 4)) }),
+  );
+  assert.equal(identificar({ nome: 'VISITANTE', apartamento: '804', bloco: '' }, muitos).lista.length, 16);
+  assert.equal(identificar({ nome: 'VISITANTE', apartamento: '804', bloco: '2' }, muitos).lista.length, 4);
+});
 test('apto e bloco em qualquer formato', () => {
   for (const [a, b, r] of [
     ['104', '2', '104/2'],

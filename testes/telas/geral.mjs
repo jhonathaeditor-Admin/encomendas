@@ -57,7 +57,8 @@ test('atualização publicada com a página aberta: as outras telas continuam ab
     x.evaluate(() => performance.getEntriesByType('resource').some((r) => /importar\.js$/.test(r.name))),
   );
   await x.waitForTimeout(200);
-  sim.cfg.falhas = [{ rota: 'GET .*/v2/.*\\.js', modo: 'erro', status: 404 }];
+  sim.cfg.falhas = [{ rota: 'GET .*/v2/.*\\.js', modo: 'erro' }];
+  assert.equal(await x.evaluate(() => fetch('moradores.js', { cache: 'reload' }).then((r) => r.status)), 404); // pedidas agora, não viriam
   for (const [t, titulo] of [
     ['moradores', 'Moradores'],
     ['avisos', 'Avisos'],
@@ -134,6 +135,54 @@ test('entrou outra conta no mesmo aparelho: a tela passa a ser a dela, mesmo sem
   await T.ate(async () => (await x.getByRole('button', { name: 'Excluir' }).count()) === 0);
   await x.context().close();
   await T.entrar(p, 'portaria').catch(() => {}); // a sessão deste aparelho também foi encerrada
+});
+test('janela com formulário no computador: abre pronta para digitar e não fecha ao selecionar texto', async () => {
+  const x = await T.aparelho({ quem: 'gestao', perfil: PC, tela: 'moradores' });
+  await x.getByRole('button', { name: 'Cadastrar morador' }).click();
+  await x.keyboard.type('301');
+  const apto = x.locator('dialog[open]').getByLabel('Apartamento');
+  assert.equal(await apto.inputValue(), '301');
+  const b = await apto.boundingBox();
+  await x.mouse.move(b.x + 30, b.y + b.height / 2);
+  await x.mouse.down();
+  await x.mouse.move(b.x - 60, b.y + b.height / 2, { steps: 4 });
+  await x.mouse.up();
+  assert.equal(await x.locator('dialog.janela[open]').count(), 1, 'a janela fechou sozinha');
+  await x.mouse.click(10, 10);
+  await x.locator('dialog.janela').waitFor({ state: 'detached' });
+  await x.context().close();
+});
+test('sem Wi-Fi: o topo e a faixa dizem a mesma coisa', async () => {
+  const x = await T.aparelho();
+  await x.context().setOffline(true);
+  await x.locator('#conexao', { hasText: 'Sem internet neste aparelho.' }).waitFor();
+  assert.equal(await x.locator('#situacao').innerText(), 'Sem conexão');
+  await x.context().setOffline(false);
+  await x.locator('#conexao').waitFor({ state: 'hidden' });
+  assert.equal(await x.locator('#situacao').innerText(), 'Conectado');
+  await x.context().close();
+});
+test('se um arquivo da página não chega, ela avisa em vez de parecer pronta', async () => {
+  assert.equal(await p.locator('#demora').count(), 0);
+  sim.cfg.falhas = [{ rota: 'GET .*/v2/baixa\\.js', modo: 'erro' }];
+  const ctx = await T.nav.newContext({ ignoreHTTPSErrors: true, viewport: { width: 360, height: 592 } }), // sem nada guardado
+    x = await ctx.newPage();
+  await x.goto(V2);
+  assert.equal(await x.locator('#demora').isVisible(), false); // só depois de 10 segundos
+  await x.evaluate(() => document.getAnimations().forEach((a) => a.finish()));
+  await x.locator('#demora', { hasText: 'A página não terminou de abrir' }).waitFor();
+  sim.cfg.falhas = [];
+  await x.getByRole('link', { name: 'Recarregar' }).click();
+  await x.locator('#entrada').waitFor();
+  await ctx.close();
+});
+test('aparelho deitado ou com zoom: o menu e a câmera continuam na tela', async () => {
+  const x = await T.aparelho({ tela: 'receber' });
+  await x.locator('#tela-receber .disparo').waitFor();
+  await x.setViewportSize({ width: 672, height: 280 });
+  assert.equal(await x.locator('nav').isVisible(), true);
+  assert.equal(await x.locator('#tela-receber .disparo').isVisible(), true);
+  await x.context().close();
 });
 test('conta sem perfil: não vê nada e recebe explicação', async () => {
   const [u] = await sim.sql(`select id, papel from perfis where papel='gestao' limit 1`);
@@ -236,6 +285,33 @@ test('com o teclado do PDA aberto, a busca e os resultados continuam visíveis',
   assert.ok(a.y >= 0 && a.y + a.height <= 300, `campo em ${Math.round(a.y)}`);
   assert.ok(b.y + b.height <= 300, `primeiro resultado em ${Math.round(b.y)}`);
   await x.context().close();
+});
+test('teclado do PDA aberto: o campo em uso não fica atrás da barra, e o erro de senha aparece', async () => {
+  const x = await T.aparelho({ tela: 'receber' }),
+    teclado = (sim) => x.setViewportSize({ width: 360, height: sim ? 330 : 592 });
+  await x.locator('#tela-receber .disparo').waitFor();
+  await x.fill('#tela-receber .busca input', '101');
+  await x.locator('#tela-receber .resultado').first().click();
+  await x.getByRole('button', { name: 'Preencher' }).click();
+  for (const c of ['Código de rastreio', 'Peso', 'Observações']) {
+    await teclado(false);
+    await x.getByLabel(c).focus();
+    await teclado(true);
+    await x.waitForTimeout(120);
+    const b = await x.getByLabel(c).boundingBox(),
+      barra = await x.locator('#tela-receber .barra').boundingBox();
+    assert.ok(b.y >= 0 && b.y + b.height <= barra.y, `${c} atrás da barra: ${b.y}-${b.y + b.height} e ${barra.y}`);
+  }
+  await x.context().close();
+  const y = await T.aparelho({ quem: null });
+  await y.fill('#email', 'portaria@teste.local');
+  await y.fill('#senha', 'errada');
+  await y.setViewportSize({ width: 360, height: 330 });
+  await y.press('#senha', 'Enter');
+  await y.locator('#entrada-aviso', { hasText: 'inválidos' }).waitFor();
+  const a = await y.locator('#entrada-aviso').boundingBox();
+  assert.ok(a.y >= 0 && a.y + a.height <= 330, 'o erro ficou fora da tela');
+  await y.context().close();
 });
 test('só com o teclado: foco sempre visível e tudo alcançável', async () => {
   const x = await T.aparelho({ perfil: PC, tela: 'encomendas' });

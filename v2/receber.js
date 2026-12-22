@@ -14,14 +14,23 @@ import {
   telaPintada,
   redesenhar,
   haSegundos,
+  mudouSozinha,
 } from './tela.js';
-import { estado, mudou, moradorDe, pendentesDa, comRastreio, atualizar as buscarNovidades } from './estado.js';
+import {
+  estado,
+  mudou,
+  moradorDe,
+  pendentesDa,
+  comRastreio,
+  ouProcurar,
+  atualizar as buscarNovidades,
+} from './estado.js';
 import { identificar, buscarMoradores, simples } from './achar.js';
 import { ir } from './rotas.js';
 import { gravar, funcao, rpc, semResposta, explicar, Falha, usuario } from './servidor.js';
 import { Visor, jpegs, GUARDAR, PARA_IA } from './camera.js';
 import { imprimeAqui, aindaPodeAbrir, aquecerCupom } from './cupom.js';
-import { imprimirCupom } from './acoes.js';
+import { imprimirCupom, verFoto } from './acoes.js';
 import {
   guardarFoto,
   guardarOperacao,
@@ -68,6 +77,7 @@ const nova = () => ({
   obs: '',
   mexeu: {},
   outraCaixa: false,
+  terminando: false,
   repetida: null,
   situacao: 'aberta',
   erro: '',
@@ -79,6 +89,10 @@ let caixa = nova(),
   editando = false,
   semConfirmar = [];
 const vazia = (c) => !c.foto && !c.lendo && !c.morador && !c.pedido; // com pedido feito, já é uma caixa em andamento
+/** O pedido já saiu (ou pode ter sido gravado): trocar o morador agora mudaria só a tela, não a gravação. */
+const presa = (c) => c.situacao === 'salvando' || c.situacao === 'sem-resposta' || c.terminando;
+/** Já tem morador, mas ainda dá para fotografar a etiqueta. */
+const faltaFoto = (c) => !!c.morador && !c.foto && !c.lendo && !c.pedido;
 function recomecar() {
   if (caixa.mini) URL.revokeObjectURL(caixa.mini);
   caixa = nova();
@@ -118,7 +132,7 @@ const disparo = h(
     onclick: () => {
       if (!visor.pronta) return;
       visor.mexeu();
-      fotografar({ img: visor.quadro() });
+      fotografar({ img: visor.quadro({ soVisivel: true }) });
     },
   },
   icone('camera'),
@@ -144,8 +158,10 @@ const recado = h('div.visor-recado'),
 function pintarVisor() {
   const c = usaCamera(),
     s = visor.situacao;
-  mostrar(quadro, c && vazia(caixa));
-  mostrar(semCamera, !c && vazia(caixa));
+  const semFoto = faltaFoto(caixa) && !editando;
+  mostrar(quadro, c && (vazia(caixa) || semFoto));
+  quadro.classList.toggle('baixo', semFoto);
+  mostrar(semCamera, !c && (vazia(caixa) || semFoto));
   mostrar(trocaCamera, vazia(caixa) && Visor.existe());
   mostrar(disparo, s === 'ligada');
   mostrar(lanterna, s === 'ligada' && visor.temLanterna());
@@ -197,8 +213,12 @@ function pintarVisor() {
 
 // ---------- foto e leitura da etiqueta ----------
 async function fotografar(fonte) {
+  const antes = faltaFoto(caixa) && caixa.por === 'porteiro' ? caixa : null; // escolheu o morador primeiro: a escolha fica
   recomecar();
   const c = caixa;
+  if (antes)
+    for (const k of ['morador', 'por', 'transportadora', 'rastreio', 'peso', 'obs', 'mexeu', 'outraTransp'])
+      c[k] = antes[k];
   c.lendo = true;
   tirarMensagem('foto');
   sinal.leu();
@@ -238,6 +258,7 @@ async function ler(c) {
   } finally {
     if (c === caixa) {
       c.lendo = false;
+      mudouSozinha();
       pintar();
       if (!toque && c.morador && !/^(INPUT|SELECT)$/.test(document.activeElement?.tagName)) confirma.focus(); // quem está digitando não perde o lugar
     }
@@ -253,13 +274,12 @@ function usarLeitura(c, d) {
 }
 function procurarMorador(c) {
   c.achado = identificar(c.lido, estado.moradores);
-  if (!c.morador && !c.recusou && c.achado.certo) {
+  if (!c.morador && !c.recusou && c.achado.certo && !busca.campo.value) {
+    // quem já está procurando à mão não perde a lista; se a etiqueta disser outra pessoa, a tela avisa depois
     c.morador = c.achado.certo;
     c.por = 'etiqueta';
   }
 }
-/** O pedido já saiu (ou pode ter sido gravado): trocar o morador agora mudaria só a tela, não a gravação. */
-const presa = (c) => c.situacao === 'salvando' || c.situacao === 'sem-resposta';
 function escolher(m) {
   if (presa(caixa)) return;
   caixa.morador = m;
@@ -272,15 +292,33 @@ function escolher(m) {
   else scrollTo({ top: 0 });
 }
 
+/** Confirmou antes de a leitura voltar: espera um pouco por transportadora e rastreio, que saem no cupom.
+ *  Se a etiqueta disser outra coisa (outro morador, rastreio já registrado), para e mostra. */
+async function terminarLeitura(c) {
+  c.terminando = true;
+  pintar();
+  for (let i = 0; i < 35 && c.lendo; i++) await new Promise((ok) => setTimeout(ok, 100));
+  c.terminando = false;
+  pintar();
+  if (c !== caixa || !c.morador) return false;
+  if (!outroDaEtiqueta(c) && !jaRegistrada(c)) return true;
+  sinal.errado();
+  return false;
+}
+/** Quem a etiqueta diz que é, quando o porteiro escolheu outra pessoa. */
+const outroDaEtiqueta = (c) =>
+  c.morador && c.por === 'porteiro' && c.achado?.certo && c.achado.certo.id !== c.morador.id ? c.achado.certo : null;
+
 // ---------- gravar ----------
 async function confirmar() {
   const c = caixa;
-  if (c.situacao === 'salvando') return;
+  if (c.situacao === 'salvando' || c.terminando) return;
   if (!c.morador) {
     mensagem('Escolha o morador.', 'aviso', { chave: 'morador' });
     busca.focar();
     return;
   }
+  if (c.lendo && !(await terminarLeitura(c))) return;
   c.situacao = 'salvando';
   c.conta = usuario();
   c.confirmadaEm ??= Date.now();
@@ -494,10 +532,17 @@ const faixa = h('div.faixa', { role: 'status', hidden: true }),
   alerta = h('div'),
   detalhes = h('div.detalhes'),
   info = h('p.info', { hidden: true });
+let procurava = false;
 const busca = campoBusca({
   rotulo: 'Apto, bloco ou nome',
-  achar: (t) => buscarMoradores(t, estado.moradores),
+  achar: (t) => ouProcurar(buscarMoradores(t, estado.moradores), t),
   escolher,
+  aoDigitar: () => {
+    const p = !!busca.campo.value;
+    if (p === procurava) return;
+    if (!p && caixa.lido && !caixa.lendo && !caixa.morador) procurarMorador(caixa); // desistiu de procurar: volta o que a etiqueta diz
+    pintar();
+  },
   item: (m) => linhaMorador(m),
   vazio: () =>
     !estado.pronto
@@ -512,26 +557,28 @@ const confirma = h('button.acao.grande', { type: 'button', onclick: confirmar })
 const linhaMorador = (m) => [h('b', unidade(m)), h('span', m.nome)];
 
 function pintarUltima() {
-  mostrar(faixa, !!ultima);
+  const { e, impressao: i } = ultima || {},
+    pendente = i === 'falta' || i === 'falhou';
+  // com outra caixa em andamento, "Registrada" confundiria; só fica se o cupom da anterior ainda não saiu
+  mostrar(faixa, !!ultima && (vazia(caixa) || pendente));
   if (!ultima) return;
-  const { e, impressao: i } = ultima;
-  faixa.className = 'faixa' + (i === 'falta' || i === 'falhou' ? ' pendente' : '');
+  faixa.className = 'faixa' + (pendente ? ' pendente' : '');
   redesenhar(
     faixa,
-    icone('circle-check'),
+    icone(pendente ? 'printer' : 'circle-check'),
     h(
       'div',
-      h('b', `Registrada · ${e.codigo}`),
-      h(
-        'span',
+      h('b', `${pendente && !vazia(caixa) ? 'Cupom anterior' : 'Registrada'} · ${e.codigo}`),
+      h('span', `${unidade(e)} · ${nomeDe(e)}`),
+      ...[
         {
-          '': `${unidade(e)} · ${nomeDe(e)}`,
-          enviada: `${unidade(e)} · ${nomeDe(e)}`,
           falta: 'Falta imprimir o cupom.',
           falhou: 'O cupom não abriu. Tente de novo.',
           'no-pda': 'Imprima no PDA, em Encomendas › Falta imprimir.',
         }[i],
-      ),
+      ]
+        .filter(Boolean)
+        .map((t) => h('span.situacao', t)),
     ),
     ...(imprimeAqui
       ? [
@@ -552,7 +599,18 @@ function pintarLeitura(c) {
     tem = l && (l.nome || l.apartamento || l.bloco);
   redesenhar(
     leitura,
-    c.mini ? h('img.mini', { src: c.mini, alt: 'Foto da etiqueta' }) : h('div.mini'),
+    c.mini
+      ? h(
+          'button.mini',
+          {
+            type: 'button',
+            'aria-label': 'Ver a foto da etiqueta',
+            dados: { op: c.op },
+            onclick: () => verFoto('Etiqueta', c.foto),
+          },
+          h('img', { src: c.mini, alt: '' }),
+        )
+      : h('div.mini'),
     h(
       'div.leitura-texto',
       { role: 'status', dados: { op: c.op } },
@@ -589,7 +647,7 @@ function pintarLeitura(c) {
 function pintarMorador(c) {
   const m = c.morador,
     trava = presa(c),
-    outro = m && c.por === 'porteiro' && c.achado?.certo && c.achado.certo.id !== m.id ? c.achado.certo : null;
+    outro = outroDaEtiqueta(c);
   redesenhar(
     escolhido,
     ...(m
@@ -635,9 +693,13 @@ function pintarMorador(c) {
       : []
     ).filter(Boolean),
   );
-  const s = !m && !c.lendo && c.achado?.lista.length ? c.achado : null;
-  mostrar(sugestoes, !!s);
-  if (!s) redesenhar(sugestoes);
+  const procurando = !!busca.campo.value, // enquanto digita, a lista da busca não muda de lugar
+    s = !m && !c.lendo && !procurando && c.achado?.lista.length ? c.achado : null,
+    ninguem = !m && !c.lendo && !procurando && !s && c.lido && (c.lido.nome || c.lido.apartamento);
+  procurava = procurando;
+  mostrar(sugestoes, !!s || !!ninguem);
+  if (ninguem) redesenhar(sugestoes, h('p.rotulo', 'Não achei ninguém do cadastro com esta etiqueta. Busque abaixo.'));
+  else if (!s) redesenhar(sugestoes);
   else
     redesenhar(
       sugestoes,
@@ -650,6 +712,7 @@ function pintarMorador(c) {
       ...s.lista.map((x) =>
         h('button.resultado', { type: 'button', dados: { id: x.id }, onclick: () => escolher(x) }, linhaMorador(x)),
       ),
+      ...(s.mais ? [h('p.nada', `E mais ${s.mais}. Se não estiver aqui, busque abaixo.`)] : []),
     );
   mostrar(busca.raiz, !m);
 }
@@ -720,7 +783,7 @@ function pintarDetalhes(c) {
       h(
         'div.resumo',
         icone('truck-delivery'),
-        h('span', resumo || 'Sem transportadora nem rastreio'),
+        h('span', resumo || 'Sem transportadora'),
         !trava &&
           h(
             'button.link',
@@ -888,12 +951,12 @@ function pintar() {
     info.textContent = `Este apartamento já tem ${plural(j.length, 'encomenda esperando', 'encomendas esperando')} · última ${haQuanto(j[0].recebida_em)}`;
   mostrar(barra, !vazia(c));
   barra.classList.toggle('sem-morador', !m);
-  confirma.disabled = s === 'salvando' || !m;
-  confirma.classList.toggle('esperando', s === 'salvando');
+  confirma.disabled = s === 'salvando' || c.terminando || !m;
+  confirma.classList.toggle('esperando', s === 'salvando' || c.terminando);
   redesenhar(
     confirma,
-    ...(s === 'salvando'
-      ? [h('i.giro'), 'Salvando…']
+    ...(s === 'salvando' || c.terminando
+      ? [h('i.giro'), c.terminando ? 'Terminando a leitura…' : 'Salvando…']
       : s === 'sem-resposta'
         ? [icone('refresh'), 'Tentar de novo']
         : [icone('circle-check'), m ? (imprimeAqui ? 'Confirmar e imprimir' : 'Confirmar') : 'Escolha o morador']),
@@ -918,7 +981,6 @@ const tela = h(
   'section#tela-receber.tela',
   h('h2.so-leitor', 'Receber encomenda'),
   faixa,
-  restos,
   quadro,
   semCamera,
   leitura,
@@ -926,6 +988,7 @@ const tela = h(
   alerta,
   sugestoes,
   busca.raiz,
+  restos, // embaixo: a câmera e o botão de fotografar nunca saem da tela por causa de uma caixa antiga
   info,
   detalhes,
   trocaCamera,

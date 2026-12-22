@@ -9,8 +9,10 @@ function lerCsv(bytes) {
     t = new TextDecoder('windows-1252').decode(bytes);
   }
   t = t.replace(/^\uFEFF/, '');
+  const dica = /^sep=(.)\r?\n/i.exec(t); // linha que o Excel põe para dizer qual é o separador
+  if (dica) t = t.slice(dica[0].length);
   const primeira = t.split(/\r?\n/, 1)[0],
-    sep = [';', '\t', ','].map((s) => [primeira.split(s).length, s]).sort((a, b) => b[0] - a[0])[0][1],
+    sep = dica?.[1] || [';', '\t', ','].map((s) => [primeira.split(s).length, s]).sort((a, b) => b[0] - a[0])[0][1],
     linhas = [];
   let campo = '',
     linha = [],
@@ -47,11 +49,14 @@ onmessage = async ({ data }) => {
     let v;
     if (/\.(csv|txt)$/i.test(data.name)) v = lerCsv(b);
     else {
-      const w = XLSX.read(b, { type: 'array', cellFormula: false, cellHTML: false }),
+      const w = XLSX.read(b, { type: 'array', cellFormula: false, cellHTML: false, cellNF: true }),
         s = w.Sheets[w.SheetNames[0]];
-      // telefone digitado como número aparece como 5,51E+12 no texto da célula: vale o número inteiro
-      for (const k in s)
-        if (s[k]?.t === 'n' && /E\+/i.test(s[k].w || '') && Number.isSafeInteger(s[k].v)) s[k].w = String(s[k].v);
+      // número inteiro: vale o número, e não o jeito de mostrar (5,51E+12 num telefone, 101,00 ou 1.204 num apartamento); "01" continua "01"
+      for (const k in s) {
+        const c = s[k];
+        if (c?.t !== 'n' || !Number.isSafeInteger(c.v) || c.v < 0 || (c.z && XLSX.SSF.is_date(c.z))) continue;
+        if (!/^\d+$/.test(c.w || '')) c.w = String(c.v);
+      }
       v = XLSX.utils.sheet_to_json(s, { header: 1, raw: false, defval: '', blankrows: false });
     }
     v = v.map((l) => l.map((c) => String(c ?? '').trim())).filter((l) => l.some(Boolean));

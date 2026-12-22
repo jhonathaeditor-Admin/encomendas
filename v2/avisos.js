@@ -26,6 +26,19 @@ function duracao(n) {
       : `cerca de ${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`;
 }
 
+/** Lista de quem não dá para avisar pelo WhatsApp. */
+const semNumero = (chave, lista, titulo) =>
+  lista.length > 0 &&
+  h(
+    'details.cartao',
+    { dados: { chave } },
+    h('summary', titulo),
+    lista.map((e) => h('p', h('b', unidade(e)), ` · ${nomeDe(e)} · ${e.codigo}`)),
+    h(
+      'p.miudo',
+      gestao() ? 'Complete o telefone em Moradores e avise de novo.' : 'Peça à Gestão para completar o telefone.',
+    ),
+  );
 const cartao = cartaoAvisos(),
   resumo = h('p.suave'),
   problemas = h('div.lista'),
@@ -36,7 +49,8 @@ function pintar() {
   const a = estado.avisos,
     n = paraAvisar().length,
     f = andamento(),
-    s = semTelefone();
+    s = semTelefone(),
+    paradas = estado.pendentes.filter((e) => falta.retirarHa7(e) && !temFone(e));
   resumo.textContent = !estado.pronto
     ? 'Carregando…'
     : `${a.enviados_hoje ? plural(a.enviados_hoje, 'aviso automático enviado hoje', 'avisos automáticos enviados hoje') : 'Nenhum aviso automático enviado hoje'}.${!f && !n ? ' Ninguém para avisar agora.' : ''}`;
@@ -93,16 +107,12 @@ function pintar() {
   );
   redesenhar(
     semFone,
-    s.length > 0 &&
-      h(
-        'details.cartao',
-        h('summary', `${plural(s.length, 'encomenda nova', 'encomendas novas')} sem telefone no cadastro`),
-        s.map((e) => h('p', h('b', unidade(e)), ` · ${nomeDe(e)} · ${e.codigo}`)),
-        h(
-          'p.miudo',
-          gestao() ? 'Complete o telefone em Moradores e avise de novo.' : 'Peça à Gestão para completar o telefone.',
-        ),
-      ),
+    semNumero('novas', s, `${plural(s.length, 'encomenda nova', 'encomendas novas')} sem telefone no cadastro`),
+    semNumero(
+      'paradas',
+      paradas,
+      `${plural(paradas.length, 'encomenda parada', 'encomendas paradas')} sem telefone no cadastro`,
+    ),
   );
   const v = paraReaviso();
   redesenhar(
@@ -111,7 +121,7 @@ function pintar() {
     h(
       'p.miudo',
       v.length
-        ? `${plural(v.length, 'mensagem', 'mensagens')} · ${duracao(v.length)}. A mais antiga chegou há ${Math.max(...v.map((e) => dias(e.recebida_em)))} dias. Quem já recebeu mensagem nas últimas 20 horas é pulado.`
+        ? `${plural(v.length, 'mensagem', 'mensagens')} · ${duracao(v.length)}. A mais antiga chegou há ${Math.max(...v.map((e) => dias(e.recebida_em)))} dias. Quem já recebeu mensagem nas últimas 20 horas é pulado${paradas.length ? `, e ${paradas.length === 1 ? '1 fica' : `${paradas.length} ficam`} de fora por falta de telefone` : ''}.`
         : 'Nenhuma para lembrar agora.',
     ),
     ...(v.length

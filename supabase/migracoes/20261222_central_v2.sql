@@ -195,7 +195,7 @@ create or replace function central.palavras(p text) returns text[] language sql 
   select coalesce(array_agg(y.t order by y.o), '{}') from (select w.t, w.o from w where not w.fraca or not exists (select 1 from w v where not v.fraca) order by w.o limit 8) y $$; -- "maria de souza" acha "Maria Souza"
 create or replace function central.casar(p text[]) returns table (id uuid, faltam text[], possivel boolean) language sql stable set search_path = '' as $$
   select x.id, x.f, not exists (select 1 from unnest(x.f) t where not (length(t) = 4 or length(t) > 4 and t ~ '[0-9]')) from (
-    select m.id, array(select t from unnest(p) t where not (n.nome like '%' || t || '%' or lower(m.apartamento) = t or m.bloco is not null and ltrim(lower(m.bloco), '0') = ltrim(t, '0'))) f
+    select m.id, array(select t from unnest(p) t where not (n.nome like '%' || t || '%' or lower(m.apartamento) = t or t ~ '^[0-9]{2,3}$' and m.apartamento like t || '%' or m.bloco is not null and ltrim(lower(m.bloco), '0') = ltrim(t, '0'))) f -- "20" já traz 201, 202…
     from (select id, nome, nome_normalizado, apartamento, bloco from public.moradores union all select '00000000-0000-0000-0000-000000000000', '', '', '', null) m -- a linha zerada vale para encomenda sem morador
     cross join lateral (select regexp_replace(coalesce(m.nome_normalizado, central.limpar(m.nome)), '[^a-z0-9 ]', '', 'g') nome) n) x $$;
 
@@ -561,7 +561,7 @@ notify pgrst, 'reload schema'; -- a API passa a enxergar as funções novas na h
 commit;
 
 -- Conferência que aparece no final: "tudo certo" quer dizer que a versão 2 já enxerga as encomendas.
-select case when f.n = 23 and p.vistas = p.existem then 'tudo certo' else 'confira: algo não ficou como esperado' end as resultado,
-  f.n as funcoes_da_versao_2, p.existem as pendentes_no_banco, p.vistas as pendentes_que_a_versao_2_enxerga
-from (select count(*) n from pg_proc where pronamespace = 'public'::regnamespace and proname like 'v2\_%') f,
+select case when f.n <> 23 or p.vistas <> p.existem then 'confira: algo não ficou como esperado' when c.n > 0 then 'tudo certo no banco, mas há conta sem perfil: ela não entra na versão 2' else 'tudo certo' end as resultado,
+  f.n as funcoes_da_versao_2, p.existem as pendentes_no_banco, p.vistas as pendentes_que_a_versao_2_enxerga, c.n as contas_sem_perfil
+from (select count(*) n from auth.users u where not exists (select 1 from public.perfis x where x.id = u.id)) c, (select count(*) n from pg_proc where pronamespace = 'public'::regnamespace and proname like 'v2\_%') f,
   (select (select count(*) from public.encomendas where status <> 'retirada') existem, (select count(*) from central.lista where status <> 'retirada') vistas) p;

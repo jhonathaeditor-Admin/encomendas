@@ -105,12 +105,17 @@ export class Visor {
       luz = false;
     }
   }
-  /** O que a câmera mostra agora, pronto para ir ao trabalhador. */
-  quadro() {
+  /** O que a câmera mostra agora, pronto para ir ao trabalhador. O visor é mais baixo que o quadro da câmera:
+   *  com soVisivel vai só a parte que aparece na tela, para a leitura não pegar a etiqueta da caixa ao lado. */
+  quadro({ soVisivel = false } = {}) {
     const v = this.video,
-      e = Math.min(1, 1920 / Math.max(v.videoWidth, v.videoHeight)),
-      c = new OffscreenCanvas(Math.round(v.videoWidth * e), Math.round(v.videoHeight * e));
-    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+      { videoWidth: vw, videoHeight: vh, clientWidth: cw, clientHeight: ch } = v,
+      z = soVisivel && cw && ch ? Math.max(cw / vw, ch / vh) : 0, // o mesmo cálculo de object-fit: cover
+      w = z ? cw / z : vw,
+      a = z ? ch / z : vh,
+      e = Math.min(1, 1920 / Math.max(w, a)),
+      c = new OffscreenCanvas(Math.round(w * e), Math.round(a * e));
+    c.getContext('2d').drawImage(v, (vw - w) / 2, (vh - a) / 2, w, a, 0, 0, c.width, c.height);
     return c.transferToImageBitmap();
   }
 }

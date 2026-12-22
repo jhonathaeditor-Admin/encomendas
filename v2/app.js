@@ -1,6 +1,6 @@
 // Liga tudo: entrada, menu, conexão e atualização das telas.
 import { h, icone, mostrar, mensagem, perguntar, plural, android, redesenhar } from './tela.js';
-import { estado, ouvir, atualizar } from './estado.js';
+import { estado, ouvir, atualizar, idade } from './estado.js';
 import { temSessao, entrar, sair, quandoPerderSessao, explicar } from './servidor.js';
 import { ligarFila, ouvirFotos, fotosNaFila, fotosAtrasadas, fotosSoNaMemoria, operacoesGuardadas } from './fotos.js';
 import { quandoTrocar, rota, ir } from './rotas.js';
@@ -12,6 +12,7 @@ import baixa from './baixa.js';
 
 const $ = (s) => document.querySelector(s),
   principal = $('main');
+$('#demora').remove(); // todos os arquivos chegaram
 
 // ---------- telas ----------
 const PRONTAS = { inicio, receber, baixa };
@@ -60,6 +61,7 @@ async function abrirTela() {
     else b.removeAttribute('aria-current');
   }
   t.abrir(dados);
+  if (estado.pronto && idade() > 5000) atualizar().catch(() => {}); // o que outro aparelho fez aparece ao abrir a tela, sem esperar o próximo minuto
 }
 /** Publicaram uma atualização com a página aberta: busca todos os arquivos de novo, para não misturar versões, e recarrega. */
 async function recarregarTudo() {
@@ -73,6 +75,15 @@ async function recarregarTudo() {
   location.reload();
 }
 quandoTrocar(abrirTela);
+/** Teclado do PDA aberto: a página encolhe, e o campo que está sendo preenchido precisa continuar à vista, longe da barra de baixo. */
+let altura = innerHeight;
+addEventListener('resize', () => {
+  const encolheu = innerHeight < altura - 100,
+    campo = document.activeElement;
+  altura = innerHeight;
+  if (encolheu && campo?.matches?.('.detalhes input, .outra input, #entrada input'))
+    campo.scrollIntoView({ block: 'center' });
+});
 addEventListener('popstate', () => {
   if (!document.querySelector('.janela[open]') && atual !== PRONTAS[rota().nome]) abrirTela();
 });
@@ -131,7 +142,14 @@ function pintarConexao() {
     redesenhar(
       faixa,
       icone('wifi-off'),
-      h('span', estado.pronto ? 'Sem conexão. Tentando de novo…' : 'Não consegui carregar os dados. Tentando de novo…'),
+      h(
+        'span',
+        navigator.onLine === false
+          ? 'Sem internet neste aparelho.'
+          : estado.pronto
+            ? 'Sem conexão. Tentando de novo…'
+            : 'Não consegui carregar os dados. Tentando de novo…',
+      ),
       h('button.link', { type: 'button', onclick: () => carregar() }, 'Tentar agora'),
     );
 }
@@ -191,8 +209,7 @@ addEventListener('online', () => {
   carregar();
 });
 addEventListener('offline', () => {
-  redesenhar(faixa, icone('wifi-off'), h('span', 'Sem internet neste aparelho.'));
-  mostrar(faixa, true);
+  carregar(); // falha na hora e o topo já passa a dizer "Sem conexão"
 });
 let escondidaEm = 0;
 document.addEventListener('visibilitychange', () => {
@@ -243,6 +260,7 @@ formulario.addEventListener('submit', async (ev) => {
     dispatchEvent(new Event('online')); /* retoma na hora o que ficou esperando */
   } catch (e) {
     aviso.textContent = explicar(e);
+    aviso.scrollIntoView({ block: 'nearest' });
     $('#senha').select();
   } finally {
     b.disabled = false;

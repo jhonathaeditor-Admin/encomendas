@@ -95,6 +95,19 @@ test('QR da transportadora não atrapalha: avisa e continua lendo', async () => 
   await p.getByRole('button', { name: 'Cancelar' }).click();
   assert.equal((await ver(E[5].id)).status !== 'retirada', true);
 });
+test('cupom que passa na câmera enquanto o porteiro procura à mão não troca o que está na tela', async () => {
+  const [e] = await T.pendentes(1),
+    [f] = await T.fotosDosCupons([e.id]);
+  await p.fill('#tela-baixa .busca input', '10');
+  await mostrar(f);
+  await p.locator('.dica', { hasText: 'Apague a busca para ler o cupom' }).waitFor();
+  assert.equal(await p.inputValue('#tela-baixa .busca input'), '10');
+  assert.equal(await cartao().count(), 0);
+  await p.getByLabel('Limpar busca').click();
+  await p.locator('#tela-baixa .entrega', { hasText: e.codigo }).waitFor();
+  await p.getByRole('button', { name: 'Cancelar' }).click();
+  await mostrar(null);
+});
 test('código que não existe: diz com clareza', async () => {
   const [u] = await T.fotosDosCupons([E[6].id], { codigo: '9999' });
   await mostrar(u);

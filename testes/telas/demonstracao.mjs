@@ -14,6 +14,12 @@ async function abrir(viewport) {
   p.on('console', (m) => m.type() === 'error' && p.erros.push(m.text()));
   p.pda = p.frameLocator('#aparelho');
   p.ir = (t) => p.pda.locator('nav a', { hasText: t }).click();
+  p.tocar = async (nome) => {
+    const b = p.pda.getByRole('button', { name: nome });
+    await b.waitFor();
+    await p.waitForTimeout(450); // um toque logo depois de a tela mudar sozinha não vale: ninguém confere tão rápido
+    await b.click();
+  };
   p.marcar = (id) => p.locator('#' + id).check({ force: true });
   p.fotografar = async () => {
     await p.ir('Receber');
@@ -57,13 +63,13 @@ test('recebe, imprime na tela e dá baixa, sem encostar no que é da Central de 
   const antes = T.sim.registro.length;
   await p.goto(ENDERECO);
   await p.fotografar();
-  await p.pda.getByRole('button', { name: 'Confirmar e imprimir' }).click();
+  await p.tocar('Confirmar e imprimir');
   await p.pda.locator('#tela-receber .faixa', { hasText: 'Registrada' }).waitFor();
   await p.locator('#saida').getByRole('button', { name: 'Ver o cupom inteiro' }).click();
   await p.locator('#cupom img').waitFor();
   await p.locator('#fechar').click();
   await p.ir('Dar baixa');
-  await p.pda.getByRole('button', { name: 'O próprio morador' }).click();
+  await p.tocar('O próprio morador');
   await p.pda.locator('#tela-baixa', { hasText: 'Baixa registrada' }).waitFor();
   assert.equal(await pendentes(p), 24);
   const guardado = await p.evaluate(
@@ -95,7 +101,7 @@ test('casos difíceis: resposta perdida não duplica, sem cadastro pergunta quem
   await p.pda.locator('.tarefa.azul').waitFor();
   await controle('internet-cai');
   await p.fotografar();
-  await p.pda.getByRole('button', { name: 'Confirmar e imprimir' }).click();
+  await p.tocar('Confirmar e imprimir');
   await p.pda.locator('#tela-receber .faixa', { hasText: 'Registrada' }).waitFor();
   assert.equal(await pendentes(p), 25);
   await controle('internet-normal');

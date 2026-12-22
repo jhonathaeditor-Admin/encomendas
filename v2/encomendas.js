@@ -8,13 +8,15 @@ import {
   nomeDe,
   dataHora,
   dias,
+  haQuanto,
   porQuem,
   nota,
   plural,
   toque,
   redesenhar,
+  mudouSozinha,
 } from './tela.js';
-import { estado, falta, gestao, mudou, temFone } from './estado.js';
+import { estado, falta, gestao, mudou, temFone, ouProcurar } from './estado.js';
 import { buscarEncomendas, paraHistorico } from './achar.js';
 import { rpc, explicar } from './servidor.js';
 import { ir, lembrar } from './rotas.js';
@@ -45,7 +47,7 @@ const NOMES = {
   recebidas_mes: 'Recebidas no mês',
   sem_comprovante: 'Baixas sem foto (30 dias)',
 };
-const FIXOS = ['pendentes', 'falta_avisar', 'avisado', 'falta_imprimir', 'atrasadas', 'retiradas', 'todas']; // os outros chegam pelos números do Início
+const FIXOS = ['pendentes', 'retiradas', 'todas', 'falta_avisar', 'avisado', 'falta_imprimir', 'atrasadas']; // os três primeiros cabem no PDA sem rolar; os que faltam aqui chegam pelos números do Início
 let filtro = 'pendentes',
   quantas = PASSO,
   linhas = [],
@@ -130,6 +132,8 @@ async function avisarUma(e) {
       'aviso',
       { chave: 'avisar' },
     );
+  const contato = rpc('v2_contato', { p_encomenda_id: e.id }); // pedido já: o navegador só abre o WhatsApp logo depois do toque
+  contato.catch(() => {});
   const como = await janela(`Avisar ${unidade(e)}`, (fechar) => [
     h('p', `${nomeDe(e)} · código ${e.codigo}`),
     h('button.acao', { type: 'button', onclick: () => fechar('sistema') }, icone('send'), 'Enviar pelo sistema'),
@@ -143,7 +147,7 @@ async function avisarUma(e) {
   if (como === 'sistema' && (await avisar('chegada', e.id))) mensagem('Aviso na fila de envio.');
   if (como !== 'aparelho') return;
   try {
-    const { numero } = await rpc('v2_contato', { p_encomenda_id: e.id });
+    const { numero } = await contato;
     if (!numero) return mensagem('Este morador está sem telefone completo no cadastro.', 'aviso', { chave: 'avisar' });
     const url = `https://wa.me/${numero}?text=${encodeURIComponent(textoAviso(e))}`;
     if (!window.open(url, '_blank', 'noopener')) {
@@ -260,7 +264,11 @@ function cartao(e) {
       'p.miudo',
       !e.impresso && nota('printer', 'Falta imprimir', '.falta'),
       !saiu &&
-        nota('clock', n === 0 ? 'Chegou hoje' : `${plural(n, 'dia', 'dias')} na portaria`, n >= 7 ? '.falta' : ''),
+        nota(
+          'clock',
+          n === 0 ? `Chegou ${haQuanto(e.recebida_em)}` : `${plural(n, 'dia', 'dias')} na portaria`,
+          n >= 7 ? '.falta' : n >= 3 ? '.parada' : '',
+        ),
       saiu && nota('user-check', `Retirada em ${dataHora(e.retirada_em)} ${porQuem(e.retirada_por)}`),
       saiu && !e.comprovante && nota('camera-off', 'Sem foto do cupom', '.falta'),
     ),
@@ -286,7 +294,8 @@ function cartao(e) {
     ),
     h(
       'div.comandos',
-      !saiu && botao('.verde', 'qrcode', 'Dar baixa', () => ir('baixa', { id: e.id }, { empilhar: true })),
+      !saiu &&
+        botao('.verde', 'qrcode', 'Dar baixa', () => ir('baixa', { id: e.id, codigo: e.codigo }, { empilhar: true })),
       !saiu &&
         !['na_fila', 'enviando'].includes(e.aviso) &&
         botao('.sec', 'brand-whatsapp', nova ? 'Avisar' : 'Reavisar', () => avisarUma(e)),
@@ -316,9 +325,11 @@ function pintarFiltros() {
 /** Nas listas do banco, o que ainda está pendente aparece com a situação de agora (aviso, impressão), que já está na memória. */
 const naMemoria = (e) => estado.pendentes.find((x) => x.id === e.id),
   deAgora = (e) => (e.status !== 'retirada' && naMemoria(e)) || e;
-function desenhar() {
+function desenhar({ sozinha = false } = {}) {
   const banco = doBanco(),
-    todas = banco ? linhas.map(deAgora) : buscarEncomendas(texto(), estado.pendentes).filter(NA_MEMORIA[filtro]),
+    todas = banco
+      ? linhas.map(deAgora)
+      : ouProcurar(buscarEncomendas(texto(), estado.pendentes), texto()).filter(NA_MEMORIA[filtro]),
     v = banco ? todas : todas.slice(0, quantas),
     temMais = banco ? mais : todas.length > quantas,
     carregando = banco ? buscando : !estado.pronto;
@@ -332,6 +343,7 @@ function desenhar() {
   );
   const assinatura = JSON.stringify([filtro, gestao(), v.map((e) => [dias(e.recebida_em), e])]);
   if (assinatura !== desenhado) {
+    if (sozinha && desenhado) mudouSozinha();
     desenhado = assinatura;
     lista.replaceChildren(...v.map(cartao));
   } // nada mudou: não mexe na tela que o porteiro está lendo
@@ -398,6 +410,6 @@ export default {
   dados() {
     // saiu, voltou ou foi excluída por outro aparelho: a lista do banco é buscada de novo, sem piscar
     if (doBanco() && !buscando && linhas.some((e) => (e.status !== 'retirada') !== !!naMemoria(e))) buscar(false, true);
-    else desenhar();
+    else desenhar({ sozinha: true });
   },
 };

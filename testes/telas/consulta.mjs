@@ -117,6 +117,10 @@ test('encomenda antiga: comprovante e histórico continuam abrindo; foto que sum
   await T.ate(async () => (await itens(p).count()) >= 30);
   const alvo = await abrir(0);
   await p.locator('dialog[open] .foto img').waitFor();
+  const largura = async () => (await p.locator('dialog[open] .foto img').boundingBox()).width,
+    antes = await largura();
+  await p.getByRole('button', { name: 'Ampliar ou reduzir a foto' }).click(); // para ler a etiqueta ou a assinatura no computador
+  await T.ate(async () => (await largura()) > antes * 1.5);
   await p.keyboard.press('Escape');
   await p.locator('dialog[open]').waitFor({ state: 'detached' });
   await alvo.getByRole('button', { name: 'Histórico' }).click();
@@ -190,9 +194,31 @@ test('internet que pisca numa lista do histórico não deixa erro preso nas pend
   sim.cfg.falhas = [];
   await p.locator('#tela-encomendas .pe').getByRole('button', { name: 'Mostrar mais' }).waitFor();
 });
+test('encomenda que outro aparelho acabou de registrar: aparece ao abrir a lista e abre em Dar baixa', async () => {
+  const [m] = await sim.sql(`select id from moradores where ativo order by id limit 1`);
+  await T.ir(p, 'inicio');
+  await sim.sql(
+    `insert into encomendas(morador_id, codigo_retirada, status) values ('${m.id}', 'WW22', 'notificada'); select 1`,
+  );
+  await sim.espera(5200);
+  await T.ir(p, 'encomendas');
+  await buscar(p, 'WW22');
+  await T.ate(async () => (await itens(p).count()) === 1);
+  await sim.sql(
+    `insert into encomendas(morador_id, codigo_retirada, status) values ('${m.id}', 'WW33', 'notificada'); select 1`,
+  );
+  await p.locator('#tela-encomendas .chip', { hasText: /^Todas$/ }).click();
+  await buscar(p, 'WW33');
+  await itens(p).filter({ hasText: 'WW33' }).getByRole('button', { name: 'Dar baixa' }).click();
+  await p.locator('#tela-baixa .entrega', { hasText: 'WW33' }).waitFor();
+  await p.getByRole('button', { name: 'Cancelar' }).click();
+  await T.ir(p, 'encomendas');
+  await buscar(p, '');
+  await p.locator('#tela-encomendas .chip', { hasText: /^Pendentes$/ }).click();
+});
 test('Excluir só existe para a Gestão; a encomenda some e fica registrada no histórico', async () => {
   assert.equal(await p.getByRole('button', { name: 'Excluir' }).count(), 0);
-  const [e] = await T.pendentes(1);
+  const [e] = await T.pendentes(1, `and e.codigo_retirada not like 'WW%'`); // as do teste anterior ainda não chegaram a este aparelho
   await buscar(g, e.codigo);
   await T.ate(async () => (await itens(g).count()) === 1);
   await itens(g).first().getByRole('button', { name: 'Excluir' }).click();
@@ -343,7 +369,8 @@ test('planilha do Excel com telefone digitado como número: grava o número inte
     w,
     XLSX.utils.aoa_to_sheet([
       ['Nome', 'WhatsApp', 'Apto', 'Bloco'],
-      [a.nome, 5511912340001, a.apartamento, a.bloco],
+      [a.nome, 5511912340001, { t: 'n', v: +a.apartamento, z: '#,##0' }, { t: 'n', v: +a.bloco, z: '00' }],
+      ['Vizinha De Teste', '', { t: 'n', v: 1204, z: '#,##0.00' }, { t: 'n', v: 2, z: '00' }],
     ]),
     'Moradores',
   );
@@ -357,10 +384,12 @@ test('planilha do Excel com telefone digitado como número: grava o número inte
   await g.getByRole('button', { name: 'Conferir' }).click();
   const c = g.locator('.conferencia');
   await c.waitFor();
-  assert.match(await c.innerText(), /^0\s*novos\s*1\s*atualizados/);
+  assert.match(await c.innerText(), /^1\s*novos\s*1\s*atualizados/);
+  assert.match(await g.locator('#tela-moradores .cartao').first().innerText(), /Vizinha De Teste \(1204 Bl 02\)/);
   assert.doesNotMatch(await g.locator('#tela-moradores .cartao').first().innerText(), /false|undefined|null/);
+  await g.evaluate(() => document.querySelector('#mensagens').replaceChildren()); // a do teste anterior tem o mesmo texto
   await g.getByRole('button', { name: 'Gravar' }).click();
-  await g.locator('.mensagem', { hasText: 'Planilha gravada: 0 novos, 1 atualizados, 0 arquivados' }).waitFor();
+  await g.locator('.mensagem', { hasText: 'Planilha gravada: 1 novos, 1 atualizados, 0 arquivados' }).waitFor();
   assert.equal(await T.valor(`select telefone from moradores where id='${a.id}'`), '5511912340001');
 });
 test('relatório: números iguais aos do banco e planilha com todas as linhas', async () => {

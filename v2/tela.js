@@ -34,10 +34,11 @@ export const mostrar = (e, sim) => {
  *  Não serve para partes fixas (botões guardados em variável), e o que o clique usa precisa aparecer no desenho (dados: { id }). */
 export function redesenhar(e, ...filhos) {
   const novo = h('div', ...filhos),
-    abertas = [...e.querySelectorAll('details')].map((d) => d.open),
+    chave = (d, i) => d.dataset.chave || i,
+    abertas = new Set([...e.querySelectorAll('details')].map((d, i) => d.open && chave(d, i))),
     igual = (n, i) => n.isEqualNode(novo.childNodes[i]);
   novo.querySelectorAll('details').forEach((d, i) => {
-    d.open = !!abertas[i];
+    d.open = abertas.has(chave(d, i));
   });
   if (e.childNodes.length !== novo.childNodes.length || ![...e.childNodes].every(igual))
     e.replaceChildren(...novo.childNodes);
@@ -45,15 +46,22 @@ export function redesenhar(e, ...filhos) {
 export const toque = matchMedia('(pointer: coarse)').matches; // PDA ou celular
 export const android = /Android/i.test(navigator.userAgent);
 
-// Toque duplo: a tela muda no primeiro toque, e o segundo cairia no botão que acabou de aparecer embaixo do dedo.
-let anterior = null;
+// Um toque nunca cai num botão que acabou de aparecer embaixo do dedo:
+// - toque duplo: a tela muda no primeiro, e o segundo cairia no que veio depois;
+// - a tela muda sozinha (a leitura chegou, um cupom passou na câmera) com o dedo já a caminho.
+let anterior = null,
+  mudouEm = -1e9;
+export const mudouSozinha = () => {
+  mudouEm = performance.now();
+};
 addEventListener(
   'click',
   (e) => {
     if (!e.isTrusted || !e.detail) return; // teclado e cliques feitos pelo código
     const alvo = e.target.closest?.('button, a'),
-      a = anterior;
-    if (alvo && a && alvo !== a.alvo && e.timeStamp - a.em < 450 && Math.hypot(e.clientX - a.x, e.clientY - a.y) < 40) {
+      a = anterior,
+      duplo = a && alvo !== a.alvo && e.timeStamp - a.em < 450 && Math.hypot(e.clientX - a.x, e.clientY - a.y) < 40;
+    if (alvo && (duplo || e.timeStamp - mudouEm < 400)) {
       e.preventDefault();
       e.stopImmediatePropagation();
       return;
@@ -167,8 +175,17 @@ export function janela(titulo, montar, { largura } = {}) {
       ),
       ...[montar(fechar)].flat(3).filter(Boolean),
     );
+    // tocar fora fecha; selecionar um texto e soltar o mouse fora do campo, não
+    const fora = (e) => {
+      const r = d.getBoundingClientRect();
+      return e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+    };
+    let apertouFora = false;
+    d.addEventListener('pointerdown', (e) => {
+      apertouFora = fora(e);
+    });
     d.addEventListener('click', (e) => {
-      if (e.target === d) fechar();
+      if (apertouFora && fora(e)) fechar();
     });
     d.addEventListener('close', () => {
       // só devolve a resposta depois que o endereço voltou, para uma janela não fechar a seguinte
@@ -180,6 +197,7 @@ export function janela(titulo, montar, { largura } = {}) {
     history.pushState({ ...history.state, janela: meu }, '');
     document.body.append(d);
     d.showModal();
+    if (!toque) d.querySelector('form input')?.focus(); // no computador, o formulário já abre pronto para digitar
   });
 }
 addEventListener('popstate', () => {

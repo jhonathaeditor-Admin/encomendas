@@ -215,6 +215,34 @@ test('toque duplo num resultado da busca não confirma a caixa sozinho', async (
   await T.ate(async () => (await T.numero('select count(*) from encomendas')) === n + 1);
   await x.context().close();
 });
+test('a leitura chega enquanto o porteiro procura à mão: a lista não sai do lugar; limpou a busca, vale a etiqueta', async () => {
+  await T.limpo(p);
+  const [c] = L.filter((x) => x.tipo === 'completa').slice(-1);
+  await T.fotografar(p, { dados: { ...c.ia, rastreio: 'PROCURA123' }, ms: 1200 }, { esperar: false });
+  await p.locator('#tela-receber .leitura').waitFor();
+  await p.fill('#tela-receber .busca input', '10');
+  await p.locator('#tela-receber .leitura', { hasText: 'Etiqueta lida' }).waitFor();
+  await p.waitForTimeout(150);
+  assert.equal(await p.inputValue('#tela-receber .busca input'), '10');
+  assert.equal(await p.locator('#tela-receber .escolhido').count(), 0);
+  assert.ok((await p.locator('#tela-receber .busca .resultado').count()) > 1);
+  await p.getByLabel('Limpar busca').click();
+  await p.locator('#tela-receber .escolhido', { hasText: c.morador.nome }).waitFor();
+  await p.getByRole('button', { name: 'Outra foto' }).click();
+});
+test('toque que já estava a caminho quando a tela mudou sozinha não vale; o seguinte vale', async () => {
+  const x = await T.aparelho({ toqueDuplo: true }),
+    alvo = x.locator('.tarefa.azul'),
+    b = await alvo.boundingBox(),
+    tocar = () => x.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+  await x.evaluate(async () => (await import(new URL('tela.js', location.href))).mudouSozinha());
+  await tocar();
+  await x.waitForTimeout(500);
+  assert.equal(await x.evaluate(() => document.body.dataset.tela), 'inicio');
+  await tocar();
+  await x.locator('#tela-receber .disparo').waitFor();
+  await x.context().close();
+});
 test('tecla de busca do PDA com vários resultados: mostra a lista em vez de escolher o primeiro', async () => {
   await T.limpo(p);
   await p.fill('#tela-receber .busca input', '10');
@@ -247,6 +275,104 @@ test('detalhes abertos enquanto a leitura termina: os campos mostram o que vai s
   assert.equal(await p.getByLabel('Peso').inputValue(), '2,5');
   await p.getByRole('button', { name: 'Outra foto' }).click();
 });
+test('morador escolhido antes da foto: ainda dá para fotografar, e a escolha fica', async () => {
+  await T.limpo(p);
+  const [a, b] = L.filter((c) => c.tipo === 'completa').slice(-3);
+  await p.fill('#tela-receber .busca input', a.morador.nome);
+  await p.locator('#tela-receber .busca .resultado', { hasText: a.morador.nome }).first().click();
+  const d = p.locator('#tela-receber .disparo');
+  await d.waitFor();
+  assert.ok((await d.boundingBox()).y + 60 < 592 - 78, 'o botão de fotografar ficou embaixo da barra');
+  await T.fotografar(p, { ...b.ia, rastreio: 'ANTES12345' });
+  await p.locator('#tela-receber .alerta', { hasText: 'A etiqueta parece ser de' }).waitFor();
+  const cod = await T.confirmar(p),
+    g = await T.ate(async () => {
+      const x = await T.uma(
+        `select morador_id, codigo_rastreio, foto_url from encomendas where codigo_retirada='${cod}' and status<>'retirada'`,
+      );
+      return x.foto_url && x;
+    });
+  assert.deepEqual([g.morador_id, g.codigo_rastreio], [a.morador.id, 'ANTES12345']);
+});
+test('confirmou antes de a leitura terminar: espera por ela e grava com transportadora e rastreio', async () => {
+  const [c] = L.filter((x) => x.tipo === 'completa').slice(-1),
+    antes = await T.naFaixa(p);
+  await T.fotografar(
+    p,
+    { dados: { ...c.ia, transportadora: 'Correios', rastreio: 'ESPERA1234' }, ms: 2000 },
+    { esperar: false },
+  );
+  await p.locator('#tela-receber .leitura').waitFor();
+  await p.fill('#tela-receber .busca input', c.morador.nome);
+  await p.locator('#tela-receber .busca .resultado', { hasText: c.morador.nome }).first().click();
+  await p.locator('#tela-receber .barra .acao.grande').click();
+  await p.locator('#tela-receber .barra', { hasText: 'Terminando a leitura' }).waitFor();
+  const cod = await T.registrada(p, antes);
+  assert.deepEqual(
+    await T.uma(
+      `select transportadora t, codigo_rastreio r from encomendas where codigo_retirada='${cod}' and status<>'retirada'`,
+    ),
+    { t: 'Correios', r: 'ESPERA1234' },
+  );
+});
+test('confirmou antes da leitura e a etiqueta é de outra pessoa: para e mostra, sem gravar', async () => {
+  const [a, b] = L.filter((x) => x.tipo === 'completa').slice(-3),
+    n = await T.numero('select count(*) from encomendas');
+  await T.fotografar(p, { dados: { ...a.ia, rastreio: 'PARA123456' }, ms: 2000 }, { esperar: false });
+  await p.locator('#tela-receber .leitura').waitFor();
+  await p.fill('#tela-receber .busca input', b.morador.nome);
+  await p.locator('#tela-receber .busca .resultado', { hasText: b.morador.nome }).first().click();
+  await p.locator('#tela-receber .barra .acao.grande').click();
+  await p
+    .locator('#tela-receber .alerta', { hasText: 'A etiqueta parece ser de' })
+    .getByRole('button', { name: 'Trocar' })
+    .click();
+  assert.equal(await T.numero('select count(*) from encomendas'), n);
+  const cod = await T.confirmar(p);
+  assert.equal(
+    await T.valor(`select morador_id from encomendas where codigo_retirada='${cod}' and status<>'retirada'`),
+    a.morador.id,
+  );
+});
+test('a foto lida e guardada é a parte que aparece no visor, sem a caixa ao lado', async () => {
+  const visor = await p.locator('#tela-receber .visor').boundingBox();
+  await T.fotografar(p, { ...L.filter((x) => x.tipo === 'completa').at(-1).ia, rastreio: 'VISOR12345' });
+  const foto = await p.locator('#tela-receber .leitura img').evaluate((i) => i.naturalWidth / i.naturalHeight);
+  assert.ok(Math.abs(foto - visor.width / visor.height) < 0.05, `visor ${visor.width}x${visor.height}, foto ${foto}`);
+  await p.getByRole('button', { name: 'Ver a foto da etiqueta' }).click(); // para ler um nome difícil
+  await p.locator('dialog.janela .foto img').waitFor();
+  await p.getByLabel('Fechar', { exact: true }).click();
+  await p.locator('dialog.janela').waitFor({ state: 'detached' });
+  await p.getByRole('button', { name: 'Outra foto' }).click();
+});
+test('cupom que não saiu: continua à vista na próxima caixa, dizendo de qual apartamento é', async () => {
+  const [a, b] = L.filter((x) => x.tipo === 'completa').slice(-2);
+  await T.fotografar(p, { ...a.ia, rastreio: 'CUPOM12345' });
+  // o Android só abre a impressora até uns 5 segundos depois do toque; aqui, como se esse tempo já tivesse passado
+  await p.evaluate(() =>
+    Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: false } }),
+  );
+  await T.confirmar(p);
+  await p.evaluate(() => delete navigator.userActivation);
+  const f = p.locator('#tela-receber .faixa.pendente');
+  await f.waitFor();
+  await T.fotografar(p, { ...b.ia, rastreio: 'CUPOM54321' });
+  assert.match(
+    await f.innerText(),
+    new RegExp(
+      `Cupom anterior[\\s\\S]*${a.morador.apartamento}\\sBl\\s${a.morador.bloco}[\\s\\S]*Falta imprimir o cupom`,
+    ),
+  );
+  const n = p.impressoes.length;
+  await f.getByRole('button', { name: 'Imprimir' }).click();
+  await T.ate(() => p.impressoes.length > n);
+  await p.getByRole('button', { name: 'Outra foto' }).click();
+});
+test('etiqueta que não combina com ninguém: diz isso e manda buscar', async () => {
+  await T.fotografar(p, { nome: 'NINGUEM CONHECIDO', apartamento: '', bloco: '', transportadora: '', rastreio: '' });
+  await p.locator('#tela-receber', { hasText: 'Não achei ninguém do cadastro com esta etiqueta' }).waitFor();
+  await p.getByRole('button', { name: 'Outra foto' }).click();
+});
 test('no computador: escolher a foto da etiqueta e apertar Enter', async () => {
   const c = caixa('completa', 10),
     pc = await T.aparelho({ perfil: PC, tela: 'receber' });
@@ -277,6 +403,16 @@ test('no computador, só com o teclado: buscar, Enter, Enter', async () => {
   assert.match(await pc.locator('#tela-receber .faixa').innerText(), /Imprima no PDA/);
   await T.ate(naBusca);
   semErros(assert, pc);
+});
+test('morador recém-cadastrado aparece na busca sem recarregar a página', async () => {
+  await T.limpo(p);
+  await sim.espera(4100);
+  await sim.sql(
+    `insert into moradores(nome, apartamento, bloco, nome_normalizado) values ('Zulmira Recente Teste', '101', '01', 'zulmira recente teste'); select 1`,
+  );
+  await p.fill('#tela-receber .busca input', 'zulmira');
+  await p.locator('#tela-receber .busca .resultado', { hasText: 'Zulmira Recente Teste' }).waitFor();
+  await p.fill('#tela-receber .busca input', '');
 });
 test('morador recém-cadastrado pela Gestão é reconhecido na próxima etiqueta', async () => {
   await sim.sql(

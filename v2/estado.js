@@ -13,6 +13,7 @@ export const estado = {
   falha: null,
 };
 let avisosEm = 0,
+  chegouEm = -1e9,
   marca = null,
   desde = null,
   moradorPorId = new Map(),
@@ -37,6 +38,7 @@ function encaixar(lista, e) {
 const maisNova = (x, y) => (x.recebida_em < y.recebida_em ? 1 : x.recebida_em > y.recebida_em ? -1 : 0);
 
 function receberCarga(r, inicio) {
+  chegouEm = performance.now();
   acertarRelogio(r.agora);
   desde = r.agora;
   estado.falha = null;
@@ -66,6 +68,8 @@ function receberCarga(r, inicio) {
   return confere;
 }
 
+/** Há quantos milissegundos o servidor respondeu pela última vez. */
+export const idade = () => performance.now() - chegouEm;
 /** Busca o que mudou. Chamadas ao mesmo tempo viram uma só; com `tudo`, nunca vale um pedido que saiu antes da gravação que acabou de acontecer. */
 export function atualizar({ tudo = false } = {}) {
   if (tudo && emAndamento) return emAndamento.catch(() => {}).then(() => atualizar({ tudo }));
@@ -90,6 +94,21 @@ export function atualizar({ tudo = false } = {}) {
       contar();
     }
   })());
+}
+/** A busca não achou nada: pode ter sido cadastrado ou registrado agora em outro aparelho. Pergunta ao servidor uma vez por texto e devolve a mesma lista. */
+let aProcurar,
+  procurado = '';
+export function ouProcurar(lista, texto) {
+  clearTimeout(aProcurar);
+  if (!lista.length && estado.pronto && texto !== procurado)
+    aProcurar = setTimeout(
+      () => {
+        procurado = texto;
+        atualizar().catch(() => {});
+      },
+      Math.max(0, 4000 - idade()),
+    );
+  return lista;
 }
 /** Aplica na hora o resultado de uma gravação já confirmada pelo servidor; as contagens vêm logo depois. */
 let depois;

@@ -17,9 +17,10 @@ import {
   toque,
   redesenhar,
   haSegundos,
+  mudouSozinha,
 } from './tela.js';
-import { estado, mudou, pendentesDa } from './estado.js';
-import { buscarEncomendas, codigoDoCupom } from './achar.js';
+import { estado, mudou, pendentesDa, ouProcurar } from './estado.js';
+import { buscarEncomendas, codigoDoCupom, preparar } from './achar.js';
 import { gravar, rpc, semResposta, explicar, usuario } from './servidor.js';
 import { Visor, LeitorQr, jpegs, qrDaFoto, GUARDAR } from './camera.js';
 import {
@@ -32,6 +33,7 @@ import {
 } from './fotos.js';
 import { verFoto, desfazerBaixa } from './acoes.js';
 import { campoBusca } from './busca.js';
+import { rota, lembrar } from './rotas.js';
 
 let atual = null; // a encomenda na mão do porteiro: { e, foto: 'qr' (quadro da câmera) | Blob | null, inteiro, outra, nome, conferindo }
 let consulta = null; // código lido que não está nas pendentes: { codigo, situacao: procurando | sem-rede | nao-existe | retirada, e }
@@ -74,6 +76,7 @@ function aoQuadro({ texto, inteiro }) {
     } else if (codigo) dizer('Há outro cupom na câmera. Termine este primeiro.');
     return;
   }
+  if (busca.campo.value) return codigo && dizer('Apague a busca para ler o cupom.'); // não tira da tela o que o porteiro está procurando
   if (tratado?.texto === texto && agora - tratado.em < 2000) {
     tratado.em = agora;
     return;
@@ -115,6 +118,7 @@ async function abrirCodigo(codigo, foto = null, inteiro = false) {
     }
     c.situacao = r ? 'retirada' : 'nao-existe';
     c.e = r;
+    mudouSozinha();
   } catch (x) {
     if (c !== consulta) return;
     c.situacao = 'sem-rede';
@@ -127,6 +131,7 @@ function comecar(e, foto = null, inteiro = false) {
   consulta = null;
   refazendo = null;
   atual = { e, foto, inteiro, outra: false, nome: '' };
+  if (foto) mudouSozinha();
   sinal.leu();
   busca.limpar();
   pintar();
@@ -136,6 +141,7 @@ function comecar(e, foto = null, inteiro = false) {
 function cancelar() {
   if (atual?.e.codigo) tratado = { texto: 'ENC:' + atual.e.codigo, em: performance.now() };
   atual = consulta = refazendo = null;
+  if (rota().nome === 'baixa') lembrar(null); // recarregar a página não abre de novo a que já terminou
   pintar();
 }
 
@@ -359,7 +365,8 @@ const lanterna = h(
   icone('bulb'),
 );
 const legenda = h('p.legenda', 'Aponte para o QR do cupom assinado'),
-  quadro = h('div.visor.para-qr', visor.video, h('div.mira'), recado, legenda, dica, lanterna, disparo),
+  mira = h('div.mira'),
+  quadro = h('div.visor.para-qr', visor.video, mira, recado, legenda, dica, lanterna, disparo),
   semCamera = h('div.cartao.pontilhado.verde'),
   trocaCamera = h('button.link.centro', { type: 'button' }),
   entrega = h('div'),
@@ -415,7 +422,7 @@ const botaoFoto = h(
 );
 const busca = campoBusca({
   rotulo: 'Apto, nome ou código',
-  achar: (t) => buscarEncomendas(t, estado.pendentes),
+  achar: (t) => ouProcurar(buscarEncomendas(t, estado.pendentes), t),
   escolher: (e) => {
     const { foto } = consulta?.situacao === 'foto-sem-qr' ? consulta : {}; // a foto sem QR legível já serve de comprovante
     comecar(e, foto || null);
@@ -465,6 +472,7 @@ function pintarVisor() {
   mostrar(semCamera, !c && !atual);
   mostrar(trocaCamera, Visor.existe() && !atual && !refazendo);
   quadro.classList.toggle('baixo', !!atual || !!consulta);
+  mostrar(mira, s === 'ligada');
   mostrar(disparo, s === 'ligada' && manual);
   mostrar(legenda, s === 'ligada' && !manual && !atual && !consulta);
   mostrar(lanterna, s === 'ligada' && visor.temLanterna());
@@ -488,6 +496,7 @@ function pintarVisor() {
                 icone('camera'),
                 'Usar a câmera do aparelho',
               ),
+              h('button.link', { type: 'button', onclick: () => visor.ligar() }, 'Tentar de novo'),
             ]
           : [h('p', 'Abrindo a câmera…')]),
   );
@@ -711,13 +720,7 @@ function pintarRecentes() {
     recentes.map((r, i) => {
       const [cor, texto] = TEXTO[r.situacao],
         e = r.e,
-        sobram =
-          i === 0 && r.situacao === 'registrada'
-            ? pendentesDa(
-                estado.moradores.find((m) => m.id === e.morador_id),
-                e.id,
-              )
-            : [];
+        sobram = i === 0 && r.situacao === 'registrada' ? pendentesDa(e.apartamento && preparar(e), e.id) : [];
       const linha =
         r.situacao === 'registrada'
           ? `${quemRetirou(e.retirada_por)} · ${hora(e.retirada_em)}`
@@ -843,7 +846,10 @@ export default {
     aberta = true;
     const e = dados?.id && estado.pendentes.find((x) => x.id === dados.id);
     if (e && atual?.e.id !== e.id) comecar(e);
-    else pintar();
+    else if (!e && dados?.codigo && atual?.e.id !== dados.id) {
+      atual = null;
+      abrirCodigo(dados.codigo); // registrada agora por outro aparelho: ainda não está na memória
+    } else pintar();
     if (usaCamera()) {
       visor.ligar();
       leitor.ligar();

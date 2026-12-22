@@ -23,8 +23,14 @@ const p = await T.aparelho(),
       );
     return { ...e, nome: m.nome };
   };
+/** Faz a tela buscar o que mudou. Se já havia um pedido no caminho, ela pega carona nele: repete até sair um novo. */
 const ver = async () => {
-  await p.evaluate(() => dispatchEvent(new Event('online')));
+  const t = performance.now();
+  await T.ate(async () => {
+    await p.evaluate(() => dispatchEvent(new Event('online')));
+    await sim.espera(80);
+    return sim.registro.some((r) => /v2_(atualizar|abrir)/.test(r.rota) && r.inicio > t);
+  });
 };
 
 test('um toque avisa todos; a tela pode ser fechada e o servidor termina sozinho', async () => {
@@ -234,6 +240,19 @@ test('falha e "sem confirmação" aparecem em Avisos e podem ser resolvidas', as
     2,
   );
 });
+test('lembrete das paradas diz quem fica de fora por falta de telefone', async () => {
+  const n = await T.numero(
+    `select count(*) from encomendas e join moradores m on m.id=e.morador_id where e.status<>'retirada' and e.recebida_em<=now()-interval '7 days' and central.telefone_wa(m.telefone) is null`,
+  );
+  assert.ok(n > 0);
+  await T.ir(p, 'avisos');
+  await p
+    .locator('#tela-avisos', { hasText: new RegExp(`e (1 fica|${n} ficam) de fora por falta de telefone`) })
+    .waitFor();
+  const d = p.locator('#tela-avisos details', { hasText: /encomendas? paradas? sem telefone/ });
+  await d.locator('summary').click();
+  assert.equal(await d.locator('p b').count(), n);
+});
 test('lembrete das paradas diz quantas mensagens e quanto tempo antes de enviar', async () => {
   const n = await T.numero(
     `select count(*) from encomendas e join moradores m on m.id=e.morador_id where e.status<>'retirada' and e.recebida_em<=now()-interval '7 days' and central.telefone_wa(m.telefone) is not null`,
@@ -261,7 +280,7 @@ test('a atualização de fundo não fecha a lista aberta nem tira o foco de onde
   };
   await atualizou();
   await T.ir(p, 'avisos');
-  const lista = p.locator('#tela-avisos details', { hasText: 'sem telefone no cadastro' });
+  const lista = p.locator('#tela-avisos details', { hasText: 'encomenda nova sem telefone no cadastro' });
   await lista.locator('summary').click();
   await lista.locator('p', { hasText: 'ZZ22' }).waitFor();
   await atualizou();

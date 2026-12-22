@@ -18,7 +18,8 @@ export function resumir(pasta) {
       Object.fromEntries(
         ['pagina', 'envio', 'servidor', 'banco', 'chamadas', 'kb'].map((k) => [k, c(v, (x) => x.partes?.[fase]?.[k])]),
       ),
-    soma = (v, k) => v.reduce((t, x) => t + (x[k] || 0), 0);
+    soma = (v, k) => v.reduce((t, x) => t + (x[k] || 0), 0),
+    quantos = (v, k) => `${v.filter((x) => x[k]).length}/${v.length}`;
   return {
     abrir_fria: estat(a.fria || []),
     abrir_quente: estat(a.quente || []),
@@ -31,17 +32,22 @@ export function resumir(pasta) {
       pixels: c(r, 'pixels'),
       teclas: c(r, 'teclas'),
       humano: c(r, 'humano'),
+      cupons: quantos(r, 'imprimiu'),
+      certos: de('receber')
+        .map((x) => x.resultado?.certos || '?')
+        .join(' '), // conferidos no banco: caixa no morador certo
     },
     leitura_partes: parte(r, 'leitura'),
     salvar_partes: parte(r, 'salvar'),
     baixa: {
       identificar: c(b, 'identificar'),
+      livre: c(b, 'livre'), // toque → já dá para mostrar o próximo cupom (só na versão 2)
       confirmar: c(b, 'confirmar'), // toque → gravada no servidor
       parado: c(b, (x) => x.identificar + (x.livre ?? x.confirmar)), // na versão 2 dá para seguir antes da confirmação
       toques: c(b, 'toques'),
       rolagens: c(b, 'rolagens'),
       humano: c(b, 'humano'),
-      certos: b.filter((x) => x.certo).length + '/' + b.length,
+      certos: quantos(b, 'certo'),
     },
     confirmar_partes: parte(b, 'confirmar'),
     busca: { tempo: c(s, 'busca'), final: c(s, 'final'), teclas: c(s, 'teclas'), cartoes: c(s, 'cartoes') },
@@ -52,6 +58,10 @@ export function resumir(pasta) {
       toques: soma(l, 'toques'),
       rolagens: soma(l, 'rolagens'),
       teclas: soma(l, 'teclas'),
+      parado: c(l, (x) => x.leitura + (x.salvar || 0)),
+      certos: de('lote')
+        .map((x) => x.resultado?.certos || '?')
+        .join(' '),
       duplicadas: l.filter((x) => x.repetida && !x.evitada).length,
       registradas: l.filter((x) => x.codigo && !x.repetida).length,
     },

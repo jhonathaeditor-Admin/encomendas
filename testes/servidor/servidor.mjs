@@ -385,9 +385,19 @@ export async function iniciar({
         res.setHeader('access-control-allow-origin', '*');
         return res.end(JSON.stringify((await controle(u.pathname.slice(7), d)) ?? null));
       }
+      const falhaPara = (rota) => {
+        const f = cfg.falhas.find((x) => x.vezes !== 0 && new RegExp(x.rota).test(rota));
+        if (f?.vezes) f.vezes--;
+        return f;
+      };
       if (host !== API) {
-        const a = estatico(host, u.pathname);
-        const r = { rota: host + u.pathname, metodo: req.method, inicio: t0, tipo: 'arquivo' };
+        const f = falhaPara(`${req.method} ${u.pathname}`),
+          a = f?.modo === 'erro' ? null : estatico(host, u.pathname),
+          r = { rota: host + u.pathname, metodo: req.method, inicio: t0, tipo: 'arquivo' };
+        if (f?.modo === 'nao-chega') {
+          registro.push({ ...r, status: 0, fim: performance.now(), falha: f.modo });
+          return cortar();
+        }
         if (!a) {
           res.statusCode = 404;
           res.end();
@@ -438,10 +448,7 @@ export async function iniciar({
         recebido: performance.now(), // corpo inteiro chegou: daqui em diante é o servidor trabalhando
         entrada: bruto.length,
       };
-      const falha = cfg.falhas.find(
-        (f) => f.vezes !== 0 && new RegExp(f.rota).test(`${req.method} ${u.pathname}${u.search}`),
-      );
-      if (falha && falha.vezes) falha.vezes--;
+      const falha = falhaPara(`${req.method} ${u.pathname}${u.search}`);
       if (falha?.modo === 'nao-chega') {
         if (falha.ms) await espera(falha.ms);
         registro.push({ ...r, status: 0, fim: performance.now(), falha: falha.modo });

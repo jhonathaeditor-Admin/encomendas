@@ -190,12 +190,14 @@ export function identificar(lido, moradores) {
     .sort((x, y) => (y.m.a === a) - (x.m.a === a) || y.pontos - x.pontos || porUnidade(x.m, y.m));
   casa.sort((x, y) => y.bate - x.bate || y.pontos - x.pontos || porUnidade(x.m, y.m));
   const nomeNaUnidade = casa.some((x) => x.bate || x.lembra),
-    vagas = nomeNaUnidade ? 6 - Math.min(casa.length, 5) : casa.length ? 3 : 6;
+    vagas = nomeNaUnidade ? 6 - Math.min(casa.length, 5) : casa.length ? 3 : 6,
+    lugares = b ? 8 : 40; // sem o bloco, aparecem os moradores daquele número em todos os blocos
   return {
     unidade: a ? { a, b } : null,
     certo: certo?.m || null,
     como: certo?.como,
-    lista: [...casa.slice(0, 8), ...fora.slice(0, vagas)].map((x) => x.m),
+    lista: [...casa.slice(0, lugares), ...fora.slice(0, vagas)].map((x) => x.m),
+    mais: Math.max(0, casa.length ? casa.length - lugares : fora.length - vagas), // quantos ficaram de fora da lista
     nomeNaUnidade,
     temNome: L.length > 0,
   };

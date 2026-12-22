@@ -12,7 +12,14 @@ export async function verFoto(titulo, fonte, botoes = () => []) {
     area.replaceChildren(h('i.giro'), h('span', 'Abrindo a foto…'));
     try {
       url = URL.createObjectURL(fonte instanceof Blob ? fonte : await baixarFoto(fonte));
-      area.replaceChildren(h('img', { src: url, alt: titulo }));
+      area.classList.remove('grande');
+      area.replaceChildren(
+        h(
+          'button.ampliar',
+          { type: 'button', 'aria-label': 'Ampliar ou reduzir a foto', onclick: () => area.classList.toggle('grande') },
+          h('img', { src: url, alt: titulo }),
+        ),
+      );
     } catch (e) {
       area.replaceChildren(
         icone('alert-triangle'),

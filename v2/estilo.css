@@ -10,7 +10,7 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scroll-padding-top: 70px; } /* o menu fixo não cobre o que a página rola até o topo */
 body { margin: 0; background: var(--pagina); color: var(--texto); font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; font-size: 15px; line-height: 1.35; font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11'; }
 h1, h2, p { margin: 0; }
 h2 { font-size: 18px; font-weight: 700; letter-spacing: -.2px; }
@@ -48,6 +48,8 @@ nav a .i { width: 21px; height: 21px; }
 nav a[aria-current] { color: var(--azul); border-bottom-color: var(--azul); }
 nav a:focus-visible { outline-offset: -3px; }
 .largo { display: none; }
+.demora { visibility: hidden; padding: 14px; text-align: center; animation: aparecer 0s 10s forwards; }
+@keyframes aparecer { to { visibility: visible; } }
 .tira { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 14px; font-size: 13px; font-weight: 600; background: var(--amarelo-bg); color: var(--amarelo-tx); }
 #fotos-na-fila { background: var(--azul-bg); color: var(--azul-tx); }
 main { max-width: 640px; margin: 0 auto; padding: 14px 14px 90px; }
@@ -144,6 +146,7 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; f
 .mira { position: absolute; top: 50%; left: 50%; width: min(62%, 190px); height: 74%; transform: translate(-50%, -50%); border: 3px solid rgba(255, 255, 255, .85); border-radius: 16px; box-shadow: 0 0 0 999px rgba(0, 0, 0, .28); pointer-events: none; }
 .legenda { position: absolute; left: 0; right: 0; bottom: 0; padding: 26px 12px 12px; background: linear-gradient(transparent, rgba(13, 17, 25, .78)); font-size: 14px; font-weight: 600; text-align: center; }
 .dica { position: absolute; left: 10px; right: 10px; bottom: 10px; padding: 9px 12px; border-radius: 10px; background: rgba(20, 26, 38, .92); font-size: 14px; font-weight: 600; text-align: center; }
+.visor.baixo .dica { top: 10px; bottom: auto; right: 66px; } /* embaixo ficaria atrás do botão de fotografar */
 
 /* ---------- receber e dar baixa ---------- */
 .faixa { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid #bfe6cf; border-radius: 13px; background: var(--verde-bg); color: var(--verde-tx); }
@@ -152,7 +155,7 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; f
 .faixa > div { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; }
 .faixa b { font-size: 15px; }
 .faixa span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.faixa.pendente span { white-space: normal; }
+.faixa .situacao { white-space: normal; }
 .faixa .acao { min-height: 42px; padding: 6px 11px; font-size: 14px; }
 .leitura { display: flex; align-items: center; gap: 11px; }
 .leitura-texto { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--suave); }
@@ -212,7 +215,11 @@ dialog.janela::backdrop { background: rgba(15, 20, 30, .55); }
 .janela-topo { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-right: -10px; font-size: 17px; }
 .janela > * + * { margin-top: 8px; }
 .foto { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; min-height: 180px; color: var(--suave); }
-.foto img { max-width: 100%; max-height: 72vh; border-radius: 10px; }
+.foto img { display: block; max-width: 100%; max-height: 72vh; border-radius: 10px; }
+.ampliar { padding: 0; border: 0; background: none; cursor: zoom-in; }
+.foto.grande { display: block; max-height: 76vh; overflow: auto; }
+.foto.grande .ampliar { cursor: zoom-out; }
+.foto.grande img { max-width: none; max-height: none; width: 1200px; border-radius: 0; }
 
 /* ---------- entrada ---------- */
 #entrada { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 16px; border: 0; color: inherit; overflow: auto; background: linear-gradient(135deg, var(--azul), var(--azul-2)); }
@@ -227,8 +234,8 @@ dialog.janela::backdrop { background: rgba(15, 20, 30, .55); }
 @media (max-width: 599px) {
   body[data-tela=receber] header, body[data-tela=baixa] header { display: none; }
 }
-@media (max-height: 420px) { /* teclado aberto no PDA */
-  header, nav, .tira, .barra.sem-morador, .visor:not(.baixo) { display: none; }
+@media (max-height: 420px) and (max-width: 480px) { /* teclado aberto no PDA; deitado ou com zoom, a tela é larga e o menu fica */
+  header, nav, .tira, .faixa, .barra.sem-morador, .visor:not(.baixo), #tela-receber .visor { display: none; }
   main { padding-top: 8px; }
 }
 @media (min-width: 600px) {
@@ -265,6 +272,7 @@ dialog.janela::backdrop { background: rgba(15, 20, 30, .55); }
 .item .miudo { gap: 4px 12px; }
 .item .miudo > span { display: inline-flex; align-items: center; gap: 5px; }
 .falta { color: var(--vermelho-tx); font-weight: 600; }
+.parada { color: var(--amarelo-tx); font-weight: 600; }
 .elos { display: flex; flex-wrap: wrap; gap: 0 6px; margin-left: -6px; }
 .elos .link { font-size: 13px; }
 .link.perigo { color: var(--vermelho-tx); }

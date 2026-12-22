@@ -32,15 +32,14 @@ test('servidor ocupado (erro 503) duas vezes: tenta de novo e grava uma', async 
 });
 test('internet caiu ao confirmar: diz que não sabe, nunca diz que gravou; ao voltar, resolve sem duplicar', async () => {
   const c = L[2],
-    n = await total(),
-    antes = await T.naFaixa(p);
+    n = await total();
   await T.fotografar(p, c.ia);
   sim.cfg.falhas = [{ rota: 'POST .*v2_registrar', modo: 'perder-resposta' }];
   await p.locator('#tela-receber .barra .acao.grande').click();
   await p
     .locator('#tela-receber .barra-aviso', { hasText: 'Não consegui confirmar se gravou' })
     .waitFor({ timeout: 15000 });
-  assert.equal(await T.naFaixa(p), antes);
+  assert.equal(await T.naFaixa(p), ''); // nem a caixa anterior, que confundiria
   assert.equal(await p.getByRole('button', { name: 'Outra foto' }).count(), 0);
   sim.cfg.falhas = [];
   assert.equal((await gravada(await T.confirmar(p))).morador_id, c.morador.id);
@@ -188,11 +187,11 @@ test('resposta de uma caixa guardada não tira da tela a que está em andamento'
 });
 test('leitura que termina durante o "Salvando…" avisa a diferença, mas não deixa trocar o que já está sendo gravado', async () => {
   const [lida, escolhida] = [{ ...L[7], ia: nova(7) }, L[8]];
-  await T.fotografar(p, { dados: lida.ia, ms: 1500 }, { esperar: false });
+  await T.fotografar(p, { dados: lida.ia, ms: 5000 }, { esperar: false }); // mais do que a tela espera por ela
   await p.locator('#tela-receber .leitura').waitFor();
   await p.fill('#tela-receber .busca input', escolhida.morador.nome);
   await p.locator('#tela-receber .busca .resultado', { hasText: escolhida.morador.nome }).first().click();
-  sim.cfg.falhas = [{ rota: 'POST .*v2_registrar', modo: 'atrasar', ms: 3000 }];
+  sim.cfg.falhas = [{ rota: 'POST .*v2_registrar', modo: 'atrasar', ms: 4000 }];
   const antes = await T.naFaixa(p);
   await p.locator('#tela-receber .barra .acao.grande').click();
   await p.locator('#tela-receber .alerta', { hasText: 'A etiqueta parece ser de' }).waitFor();

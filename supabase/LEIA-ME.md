@@ -21,6 +21,8 @@ A cópia fica dentro do próprio banco, numa gaveta que o site não enxerga. As 
 1. No **SQL Editor**, em outra consulta nova, cole o conteúdo inteiro de `migracoes/20261222_central_v2.sql` e clique em **Run**. Se o painel perguntar se quer mesmo executar, confirme.
 2. No final aparece `tudo certo` na coluna `resultado`.
 
+Se aparecer `tudo certo no banco, mas há conta sem perfil`, alguma conta de login não está na tabela `perfis`. Ela só entra na versão 2 depois de ganhar uma linha nessa tabela, com o papel `portaria` ou `gestao`.
+
 Se aparecer um erro com `lock timeout`, nada foi mudado: alguém estava gravando naquele instante. É só clicar em **Run** de novo.
 
 ## 3. Função que envia os avisos

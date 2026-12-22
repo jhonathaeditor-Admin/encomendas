@@ -138,7 +138,10 @@ export async function montar(nome, { modelo = process.env.MODELO || 'depois' } =
   const limpo = async (p) => {
     sim.cfg.falhas = [];
     sim.cfg.ia = [];
-    if (!(await p.locator('#tela-receber .disparo').isVisible())) {
+    if (
+      !(await p.locator('#tela-receber .disparo').isVisible()) ||
+      (await p.locator('#tela-receber .escolhido').count())
+    ) {
       await p.reload();
       await pronta(p);
       await ir(p, 'receber');
