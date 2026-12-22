@@ -180,6 +180,7 @@ test('aparelho deitado ou com zoom: o menu e a câmera continuam na tela', async
   const x = await T.aparelho({ tela: 'receber' });
   await x.locator('#tela-receber .disparo').waitFor();
   await x.setViewportSize({ width: 672, height: 280 });
+  assert.equal(await x.evaluate(() => getComputedStyle(document.documentElement).overscrollBehaviorY), 'contain'); // puxar a tela não recarrega
   assert.equal(await x.locator('nav').isVisible(), true);
   assert.equal(await x.locator('#tela-receber .disparo').isVisible(), true);
   await x.context().close();
