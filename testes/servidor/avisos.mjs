@@ -230,6 +230,32 @@ test('mensagem de teste: só para número válido', async () => {
   assert.equal((await funcao({ acao: 'teste', numero: '55 11 98888-7777' })).ok, true);
   assert.match(sim.mensagens[0].texto, /^Teste da Central/);
 });
+test('projeto só com as chaves novas do Supabase: envia tudo, inclusive passando a fila adiante', async () => {
+  sim.cfg.envs = {
+    SUPABASE_ANON_KEY: '',
+    SUPABASE_SERVICE_ROLE_KEY: '',
+    SUPABASE_PUBLISHABLE_KEYS: JSON.stringify({ default: 'sb_publishable_teste' }),
+    SUPABASE_SECRET_KEYS: JSON.stringify({ default: sim.chaveNova }),
+  };
+  sim.cfg.portao = (chave) => !/^sb_/.test(chave); // a entrada da função só aceita token
+  try {
+    await semTempo(await preparar(4));
+  } finally {
+    sim.cfg.envs = {};
+    sim.cfg.portao = null;
+    sim.cfg.religar = true;
+  }
+});
+test('uma das duas chaves deixou de valer: usa a outra', async () => {
+  sim.cfg.envs = { SUPABASE_SECRET_KEYS: JSON.stringify({ default: 'sb_secret_desativada' }) };
+  sim.cfg.religar = true;
+  const ids = await preparar(3);
+  await funcao({ acao: 'continuar' });
+  await fim();
+  assert.deepEqual(await situacoes(ids), Array(3).fill('enviado notificada'));
+  sim.cfg.envs = {};
+  sim.cfg.religar = true;
+});
 test('sem conseguir ler a fila: diz que não deu em vez de fingir que está enviando', async () => {
   await preparar(1);
   sim.cfg.envs = { SUPABASE_SERVICE_ROLE_KEY: 'recusada' };

@@ -39,31 +39,49 @@ const TESTE =
 
 /** Monta a função com o que ela precisa de fora; os testes trocam a rede e o relógio. */
 export function criar({ env, fetch, emSegundoPlano, dormir, FOLEGO = 100_000 }) {
+  // As chaves do próprio projeto já vêm no ambiente: as novas numa lista em JSON, as antigas soltas. Vale a primeira que o banco aceitar.
+  const nova = (lista) => {
+    try {
+      const v = JSON.parse(env(lista) || '{}');
+      return v.default || Object.values(v)[0];
+    } catch {
+      return null;
+    }
+  };
   const URL_BANCO = env('SUPABASE_URL'),
-    PUBLICA = env('SUPABASE_ANON_KEY') || '',
-    SERVICO = env('SUPABASE_SERVICE_ROLE_KEY') || '';
+    PUBLICAS = [nova('SUPABASE_PUBLISHABLE_KEYS'), env('SUPABASE_ANON_KEY')].filter(Boolean),
+    SERVICOS = [nova('SUPABASE_SECRET_KEYS'), env('SUPABASE_SERVICE_ROLE_KEY')].filter(Boolean),
+    ehToken = (k) => !/^sb_/.test(k); // a chave nova não é um token de sessão: vai só em apikey
   const ZAP = {
     url: (env('EVOLUTION_URL') || '').replace(/\/+$/, ''),
     chave: env('EVOLUTION_KEY') || '',
     instancia: env('EVOLUTION_INSTANCE') || '',
   };
 
-  async function banco(funcao, args, chave = SERVICO) {
-    const r = await fetch(`${URL_BANCO}/rest/v1/rpc/${funcao}`, {
-      method: 'POST',
-      headers: {
-        apikey: chave === SERVICO ? SERVICO : PUBLICA,
-        authorization: `Bearer ${chave}`,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify(args),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!r.ok) {
+  /** Chama o banco como o servidor ou, com `pessoa`, com a sessão de quem pediu. */
+  async function banco(funcao, args, pessoa = '') {
+    const chaves = pessoa ? PUBLICAS : SERVICOS;
+    for (let i = 0; ; i++) {
+      const k = chaves[i] || '',
+        quem = pessoa || (ehToken(k) ? k : '');
+      const r = await fetch(`${URL_BANCO}/rest/v1/rpc/${funcao}`, {
+        method: 'POST',
+        headers: {
+          apikey: k,
+          ...(quem ? { authorization: `Bearer ${quem}` } : {}),
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(args),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (r.ok) {
+        if (i) chaves.unshift(...chaves.splice(i, 1)); // da próxima vez, começa pela que funcionou
+        return r.json();
+      }
       await r.body?.cancel();
+      if (r.status === 401 && chaves[i + 1]) continue;
       throw Object.assign(new Error(`banco respondeu ${r.status}`), { status: r.status });
     }
-    return r.json();
   }
 
   // ---------- uma mensagem ----------
@@ -142,12 +160,14 @@ export function criar({ env, fetch, emSegundoPlano, dormir, FOLEGO = 100_000 }) 
       console.log('envio interrompido:', e.message);
       return;
     } // qualquer aparelho aberto acorda a fila de novo
-    for (const [i, chave] of [SERVICO, reserva, SERVICO, reserva].filter(Boolean).entries()) {
-      if (i > 1) await dormir(2500);
+    // a entrada da função ("Verify JWT") só aceita token: a chave antiga do servidor ou a sessão de quem pediu
+    const passes = [...SERVICOS.filter(ehToken), reserva].filter(Boolean);
+    for (const [i, chave] of [...passes, ...passes].entries()) {
+      if (i >= passes.length) await dormir(2500);
       try {
         const r = await fetch(`${URL_BANCO}/functions/v1/enviar-avisos`, {
           method: 'POST',
-          headers: { apikey: PUBLICA, authorization: `Bearer ${chave}`, 'content-type': 'application/json' },
+          headers: { apikey: PUBLICAS[0] || '', authorization: `Bearer ${chave}`, 'content-type': 'application/json' },
           body: JSON.stringify({ acao: 'continuar', trabalhador, seguidas }),
           signal: AbortSignal.timeout(15_000),
         });
@@ -164,7 +184,7 @@ export function criar({ env, fetch, emSegundoPlano, dormir, FOLEGO = 100_000 }) 
     if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
     if (req.method !== 'POST') return responder({ ok: false, erro: 'Pedido inválido.' }, 405);
     const chave = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, ''),
-      servidor = !!SERVICO && chave === SERVICO;
+      servidor = SERVICOS.includes(chave);
     if (!servidor) {
       // só contas da Central: quem decide é o banco, com a chave de quem chamou
       if (!chave) return responder({ ok: false, erro: 'Entre para continuar.' }, 401);

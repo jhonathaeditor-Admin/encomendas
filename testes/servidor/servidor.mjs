@@ -16,7 +16,8 @@ const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 export const SITE = 'jhonathaeditor-admin.github.io',
   API = 'chxrxujvahnjwpzzmxdg.supabase.co';
 const SEGREDO = 'segredo-somente-do-teste-local',
-  CHAVE_SERVICO = 'chave-de-servico-do-teste';
+  CHAVE_SERVICO = 'chave-de-servico-do-teste',
+  CHAVE_NOVA = 'sb_secret_do_teste';
 // Mediana e p95 (ms) vistos nos registros de produção; o simulador sorteia destes tempos, sempre na mesma sequência.
 const TEMPOS = {
   token: [853, 1200],
@@ -115,7 +116,8 @@ export async function iniciar({
   };
   const quem = (req) => {
     const t = (req.headers.authorization || '').replace(/^Bearer /i, '');
-    if (t === CHAVE_SERVICO) return { papel: 'service_role', claims: { role: 'service_role' } };
+    if (t === CHAVE_SERVICO || (!t && req.headers.apikey === CHAVE_NOVA))
+      return { papel: 'service_role', claims: { role: 'service_role' } }; // a chave nova vai só em apikey, sem Authorization
     const c = abrirJwt(t);
     return c ? { papel: 'authenticated', claims: c } : { papel: 'anon', claims: { role: 'anon' } };
   };
@@ -526,6 +528,7 @@ export async function iniciar({
     controle,
     sql: async (s) => (await banco.sql(s)).at(-1).linhas,
     chaveServico: CHAVE_SERVICO,
+    chaveNova: CHAVE_NOVA,
     espera,
     tempo,
     chamar: (req, u, corpo) => api(req, u, corpo, {}),
