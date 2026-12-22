@@ -2,6 +2,7 @@
 // confere tudo antes/depois, grava "como a página atual" durante a migração, desfaz e aplica de novo.
 // Uso: node testes/banco/ensaiar.mjs <banco-modelo-no-estado-atual>
 import { spawnSync, spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -9,6 +10,7 @@ import { Banco } from '../servidor/pg.mjs';
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'),
   modelo = process.argv[2] || 'antes',
   N = 'ensaio',
+  C = path.join(RAIZ, 'supabase/migracoes/20261222_copia_de_seguranca.sql'),
   M = path.join(RAIZ, 'supabase/migracoes/20261222_central_v2.sql'),
   D = path.join(RAIZ, 'supabase/migracoes/20261222_central_v2_desfazer.sql');
 const P = [
@@ -36,6 +38,18 @@ const arquivo = (f) =>
     p.stderr.on('data', (d) => (e += d));
     p.on('close', (c) => (c ? erro(new Error(e)) : ok(performance.now() - t)));
   });
+/** Roda o arquivo como o editor do painel: o texto inteiro numa consulta só; devolve o resultado do último comando. */
+const colado = async (f) => {
+  const c = new Banco({ banco: N, conexoes: 1 });
+  await c.pronto;
+  const t = performance.now();
+  try {
+    const r = await c.sql("set statement_timeout='58s';\n" + readFileSync(f, 'utf8'));
+    return { ms: performance.now() - t, linhas: r.at(-1).linhas };
+  } finally {
+    c.fechar();
+  }
+};
 psql(
   '-d',
   'postgres',
@@ -78,6 +92,32 @@ const igual = (a, c) => T.every((t) => a[t] === c[t]) && a.resumo === c.resumo;
 const F0 = await foto();
 console.log('antes:  ', F0.resumo);
 for (const t of T) console.log('        ', t.padEnd(17), F0[t]);
+// cópia de segurança, antes de qualquer mudança
+const copia = await colado(C);
+ok(
+  copia.linhas.length === 6 && copia.linhas.every((l) => l.em_uso === l.copiadas),
+  `cópia de segurança em ${Math.round(copia.ms)} ms: ${copia.linhas.map((l) => `${l.tabela} ${l.copiadas}`).join(', ')}`,
+);
+for (const t of T) {
+  const [x] = await sql(
+    `select count(*) n, md5(coalesce(string_agg(md5(t::text), '' order by id), '')) h from copia_20261222.${t} t`,
+  );
+  if (`${x.n} linhas ${x.h.slice(0, 8)}` !== F0[t]) ok(false, `a cópia de ${t} não é igual à tabela em uso`);
+}
+for (const papel of ['anon', 'authenticated']) {
+  const leu = await sql(`begin; set local role ${papel}; select count(*) n from copia_20261222.moradores; commit`).then(
+    () => true,
+    async () => (await sql('rollback; select 1'), false),
+  );
+  ok(!leu, `${papel} não enxerga a cópia`);
+}
+ok(
+  await colado(C).then(
+    () => false,
+    (e) => /already exists/.test(e.message),
+  ),
+  'rodar a cópia de novo por engano não troca a que já existe',
+);
 // a página atual continua gravando enquanto a migração roda
 const novas = [],
   esperas = [];
@@ -102,7 +142,7 @@ const mor = (await sql(`select id from moradores where ativo limit 1`))[0].id,
     }
   })();
 await new Promise((r) => setTimeout(r, 300));
-const ms = await arquivo(M);
+const { ms, linhas: fim } = await colado(M);
 await new Promise((r) => setTimeout(r, 200));
 vivo = false;
 await vaga;
@@ -111,6 +151,7 @@ ok(
   erros === 0,
   `migração aplicada em ${Math.round(ms)} ms com a página atual gravando ao mesmo tempo: ${novas.length} gravações, ${erros} erros, maior espera ${Math.round(Math.max(...esperas))} ms`,
 );
+ok(fim[0]?.resultado === 'tudo certo', `conferência no final: ${JSON.stringify(fim[0])}`);
 const F1 = await foto(nf);
 console.log('depois: ', F1.resumo);
 ok(igual(F0, F1), 'nenhuma linha existente mudou (quantidades, situações, vínculos e conteúdo iguais)');
@@ -163,6 +204,10 @@ await sql(
   `insert into encomendas(morador_id,codigo_retirada,status) values ('${mor}','VLTA','recebida'); update encomendas set status='retirada' where codigo_retirada='VLTA'; delete from encomendas where codigo_retirada='VLTA'; select 1`,
 );
 ok(true, 'a página atual grava, dá baixa e exclui normalmente depois de desfazer');
+ok(
+  (await sql(`select count(*) n from copia_20261222.encomendas`))[0].n === F0.encomendas.split(' ')[0],
+  'a cópia de segurança continua inteira',
+);
 await arquivo(M);
 const again = await rpc(`v2_dar_baixa('${op}','${velha.id}')`);
 ok(again.situacao === 'ja_gravada', 'aplicada outra vez: a versão 2 reconhece as operações de antes');

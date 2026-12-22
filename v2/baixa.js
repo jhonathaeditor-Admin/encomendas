@@ -15,6 +15,7 @@ import {
   quemRetirou,
   porQuem,
   toque,
+  redesenhar,
 } from './tela.js';
 import { estado, mudou, pendentesDa } from './estado.js';
 import { buscarEncomendas, codigoDoCupom } from './achar.js';
@@ -663,8 +664,9 @@ const TEXTO = {
   erro: ['vermelho', 'Falha ao salvar'],
 };
 function pintarRecentes() {
-  lista.replaceChildren(
-    ...recentes.map((r, i) => {
+  redesenhar(
+    lista,
+    recentes.map((r, i) => {
       const [cor, texto] = TEXTO[r.situacao],
         e = r.e,
         sobram =
@@ -688,6 +690,7 @@ function pintarRecentes() {
                 : r.erro || '';
       return h(
         `div.recente.${cor}` + (i ? '' : '.agora'),
+        { dados: { op: r.op } },
         r.mini
           ? h(
               'button.mini',

@@ -1,5 +1,19 @@
 // Encomendas: consulta e ações avulsas. As pendentes estão sempre na memória; o histórico é buscado no banco só quando pedido.
-import { h, icone, mensagem, janela, unidade, nomeDe, dataHora, dias, porQuem, nota, plural, toque } from './tela.js';
+import {
+  h,
+  icone,
+  mensagem,
+  janela,
+  unidade,
+  nomeDe,
+  dataHora,
+  dias,
+  porQuem,
+  nota,
+  plural,
+  toque,
+  redesenhar,
+} from './tela.js';
 import { estado, falta, gestao, mudou, temFone } from './estado.js';
 import { buscarEncomendas } from './achar.js';
 import { rpc, explicar } from './servidor.js';
@@ -302,7 +316,8 @@ function desenhar() {
     v = banco ? todas : todas.slice(0, quantas),
     temMais = banco ? mais : todas.length > quantas,
     carregando = banco ? buscando : !estado.pronto;
-  conta.replaceChildren(
+  redesenhar(
+    conta,
     ...(carregando && !v.length
       ? [h('i.giro'), estado.falha && !banco ? 'Sem conexão. Tentando de novo…' : 'Buscando…']
       : [
@@ -318,7 +333,8 @@ function desenhar() {
     desenhado = assinatura;
     lista.replaceChildren(...v.map(cartao));
   } // nada mudou: não mexe na tela que o porteiro está lendo
-  pe.replaceChildren(
+  redesenhar(
+    pe,
     ...(erro
       ? [
           h('p.nada', erro),

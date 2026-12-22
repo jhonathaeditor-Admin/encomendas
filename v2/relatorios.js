@@ -1,5 +1,5 @@
 // Relatórios: o filtro roda no banco; a tela mostra até 200 linhas e a planilha (CSV) traz todas.
-import { h, icone, mensagem, unidade, nomeDe, dataHora, porQuem } from './tela.js';
+import { h, icone, mensagem, unidade, nomeDe, dataHora, porQuem, redesenhar } from './tela.js';
 import { estado } from './estado.js';
 import { rpc, explicar } from './servidor.js';
 
@@ -131,9 +131,12 @@ function pintarBlocos() {
     v = [...new Set(estado.moradores.map((m) => m.bloco).filter(Boolean))].sort((a, b) =>
       a.localeCompare(b, 'pt', { numeric: true }),
     );
-  if (bloco.children.length === v.length + 1) return;
-  bloco.replaceChildren(op('', 'Todos'), ...v.map((b) => op(b, b)));
-  bloco.value = atual;
+  redesenhar(
+    bloco,
+    op('', 'Todos'),
+    v.map((b) => op(b, b)),
+  );
+  bloco.value = v.includes(atual) ? atual : '';
 }
 const tela = h(
   'section#tela-relatorios.tela',

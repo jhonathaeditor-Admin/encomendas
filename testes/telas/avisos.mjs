@@ -178,6 +178,32 @@ test('lembrete das paradas diz quantas mensagens e quanto tempo antes de enviar'
   assert.equal(sim.mensagens.length, 0);
   assert.equal(await T.numero(`select count(*) from avisos_fila where situacao='na_fila'`), 0);
 });
+test('a atualização de fundo não fecha a lista aberta nem tira o foco de onde está', async () => {
+  await sim.sql(
+    `insert into encomendas(morador_id, codigo_retirada, status, recebida_em) select id, 'ZZ22', 'recebida', now() from moradores where ativo and central.telefone_wa(telefone) is null limit 1; select 1`,
+  );
+  const atualizou = async () => {
+    const quantas = () => sim.registro.filter((r) => /v2_(atualizar|abrir)/.test(r.rota) && r.status === 200).length,
+      n = quantas();
+    await ver();
+    await T.ate(() => quantas() > n);
+    await p.waitForTimeout(150);
+  };
+  await atualizou();
+  await T.ir(p, 'avisos');
+  const lista = p.locator('#tela-avisos details', { hasText: 'sem telefone no cadastro' });
+  await lista.locator('summary').click();
+  await lista.locator('p', { hasText: 'ZZ22' }).waitFor();
+  await atualizou();
+  assert.equal(await lista.evaluate((d) => d.open), true, 'a lista aberta fechou sozinha');
+  await T.ir(p, 'inicio');
+  const b = p.locator('#tela-inicio .numero').nth(2);
+  await b.focus();
+  await atualizou();
+  assert.equal(await b.evaluate((x) => x === document.activeElement), true, 'o foco se perdeu na atualização');
+  await sim.sql(`delete from encomendas where codigo_retirada='ZZ22'; select 1`);
+  await T.ir(p, 'avisos');
+});
 test('mensagem de teste', async () => {
   await p.locator('summary', { hasText: 'Mensagem de teste' }).click();
   await p.getByLabel('Número com DDD').fill('11 98888-7777');

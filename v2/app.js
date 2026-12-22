@@ -1,5 +1,5 @@
 // Liga tudo: entrada, menu, conexão e atualização das telas.
-import { h, icone, mostrar, mensagem, perguntar, plural, android } from './tela.js';
+import { h, icone, mostrar, mensagem, perguntar, plural, android, redesenhar } from './tela.js';
 import { estado, ouvir, atualizar } from './estado.js';
 import { temSessao, entrar, sair, quandoPerderSessao, explicar } from './servidor.js';
 import { ligarFila, ouvirFotos, fotosNaFila, fotosAtrasadas } from './fotos.js';
@@ -111,7 +111,8 @@ function pintarConexao() {
   $('#papel').textContent = estado.pronto ? (estado.papel === 'gestao' ? 'Gestão' : 'Portaria') : '';
   mostrar(faixa, !!f && f.tipo !== 'sessao');
   if (f)
-    faixa.replaceChildren(
+    redesenhar(
+      faixa,
       icone('wifi-off'),
       h('span', estado.pronto ? 'Sem conexão. Tentando de novo…' : 'Não consegui carregar os dados. Tentando de novo…'),
       h('button.link', { type: 'button', onclick: () => carregar() }, 'Tentar agora'),
@@ -163,14 +164,14 @@ ouvir(() => {
 ouvirFotos(() => {
   const n = fotosAtrasadas();
   mostrar(fotos, n > 0);
-  fotos.replaceChildren(icone('photo-up'), h('span', plural(n, 'foto aguardando envio', 'fotos aguardando envio')));
+  redesenhar(fotos, icone('photo-up'), h('span', plural(n, 'foto aguardando envio', 'fotos aguardando envio')));
 });
 addEventListener('online', () => {
   falhas = 0;
   carregar();
 });
 addEventListener('offline', () => {
-  faixa.replaceChildren(icone('wifi-off'), h('span', 'Sem internet neste aparelho.'));
+  redesenhar(faixa, icone('wifi-off'), h('span', 'Sem internet neste aparelho.'));
   mostrar(faixa, true);
 });
 let escondidaEm = 0;

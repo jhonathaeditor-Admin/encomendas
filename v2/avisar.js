@@ -1,5 +1,5 @@
 // "Avisar moradores": o porteiro toca uma vez e o servidor envia sozinho, no ritmo dele. A tela só mostra o andamento.
-import { h, icone, mensagem, perguntar, plural, agora } from './tela.js';
+import { h, icone, mensagem, perguntar, plural, agora, redesenhar } from './tela.js';
 import { estado, falta, temFone, avisosMudaram, atualizar } from './estado.js';
 import { rpc, funcao, explicar, Falha } from './servidor.js';
 
@@ -115,7 +115,8 @@ export function cartaoAvisos() {
     const n = paraAvisar().length,
       f = andamento();
     if (f)
-      caixa.replaceChildren(
+      redesenhar(
+        caixa,
         h(
           'div.enviando',
           h('i.giro'),
@@ -128,7 +129,8 @@ export function cartaoAvisos() {
         ),
       );
     else if (n)
-      caixa.replaceChildren(
+      redesenhar(
+        caixa,
         h(
           'button.acao.sec',
           {
@@ -150,7 +152,7 @@ export function cartaoAvisos() {
           `Avisar moradores (${n})`,
         ),
       );
-    else caixa.replaceChildren();
+    else redesenhar(caixa);
     caixa.hidden = !caixa.childNodes.length;
   }
   return { raiz: caixa, pintar };

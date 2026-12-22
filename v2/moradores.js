@@ -1,5 +1,5 @@
 // Moradores: consulta para todos; cadastro, correção e planilha só para a Gestão (o servidor confere de novo).
-import { h, icone, mostrar, mensagem, janela, unidade, nota, plural, toque } from './tela.js';
+import { h, icone, mostrar, mensagem, janela, unidade, nota, plural, toque, redesenhar } from './tela.js';
 import { estado, gestao, atualizar } from './estado.js';
 import { buscarMoradores, porUnidade } from './achar.js';
 import { rpc, gravar, explicar } from './servidor.js';
@@ -164,7 +164,8 @@ function pintar() {
   const t = busca.campo.value.trim(),
     todos = t ? buscarMoradores(t, estado.moradores) : [...estado.moradores].sort(porUnidade),
     v = todos.slice(0, quantos);
-  conta.replaceChildren(
+  redesenhar(
+    conta,
     estado.pronto
       ? `${plural(todos.length, 'morador', 'moradores')}${t ? ` · "${t}"` : ''}`
       : 'Carregando os moradores…',
@@ -177,7 +178,8 @@ function pintar() {
     desenhado = a;
     lista.replaceChildren(...v.map(linha));
   }
-  pe.replaceChildren(
+  redesenhar(
+    pe,
     ...(todos.length > quantos
       ? [
           h(

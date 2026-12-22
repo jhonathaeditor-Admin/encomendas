@@ -536,3 +536,9 @@ do $$ declare f record; begin
 end $$;
 notify pgrst, 'reload schema'; -- a API passa a enxergar as funções novas na hora
 commit;
+
+-- Conferência que aparece no final: "tudo certo" quer dizer que a versão 2 já enxerga as encomendas.
+select case when f.n = 23 and p.vistas = p.existem then 'tudo certo' else 'confira: algo não ficou como esperado' end as resultado,
+  f.n as funcoes_da_versao_2, p.existem as pendentes_no_banco, p.vistas as pendentes_que_a_versao_2_enxerga
+from (select count(*) n from pg_proc where pronamespace = 'public'::regnamespace and proname like 'v2\_%') f,
+  (select (select count(*) from public.encomendas where status <> 'retirada') existem, (select count(*) from central.lista where status <> 'retirada') vistas) p;

@@ -19,7 +19,7 @@ export const PC = { viewport: { width: 1366, height: 700 }, isMobile: false, has
 // Redes: ida e volta (ms) e velocidade (kbit/s)
 export const REDES = { normal: { latency: 60, down: 10000, up: 4000 }, lenta: { latency: 400, down: 700, up: 300 } };
 
-export async function abrirNavegador(sim) {
+export async function abrirNavegador(sim, { visivel = false } = {}) {
   // Túnel local: qualquer endereço que a página peça cai no simulador; nada sai para a internet.
   const tunel = http.createServer((q, r) => {
     r.statusCode = 502;
@@ -43,6 +43,7 @@ export async function abrirNavegador(sim) {
   });
   await new Promise((r) => tunel.listen(0, '127.0.0.1', r));
   const nav = await chromium.launch({
+    headless: !visivel,
     proxy: { server: `http://127.0.0.1:${tunel.address().port}`, bypass: '<-loopback>' },
     args: [
       '--ignore-certificate-errors',

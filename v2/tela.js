@@ -30,6 +30,18 @@ export function icone(nome) {
 export const mostrar = (e, sim) => {
   e.hidden = !sim;
 };
+/** Troca o conteúdo só quando o desenho mudou: a atualização de fundo não tira o foco, não engole um clique nem fecha uma lista aberta.
+ *  Não serve para partes fixas (botões guardados em variável), e o que o clique usa precisa aparecer no desenho (dados: { id }). */
+export function redesenhar(e, ...filhos) {
+  const novo = h('div', ...filhos),
+    abertas = [...e.querySelectorAll('details')].map((d) => d.open),
+    igual = (n, i) => n.isEqualNode(novo.childNodes[i]);
+  novo.querySelectorAll('details').forEach((d, i) => {
+    d.open = !!abertas[i];
+  });
+  if (e.childNodes.length !== novo.childNodes.length || ![...e.childNodes].every(igual))
+    e.replaceChildren(...novo.childNodes);
+}
 export const toque = matchMedia('(pointer: coarse)').matches; // PDA ou celular
 export const android = /Android/i.test(navigator.userAgent);
 

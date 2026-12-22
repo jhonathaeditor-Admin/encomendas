@@ -1,5 +1,5 @@
 // Avisos: andamento do envio, quem ficou sem aviso, reaviso das paradas há 7 dias e ajustes. O envio em si acontece no servidor.
-import { h, icone, mensagem, perguntar, unidade, nomeDe, plural, dias } from './tela.js';
+import { h, icone, mensagem, perguntar, unidade, nomeDe, plural, dias, redesenhar } from './tela.js';
 import { estado, falta, temFone, mudou, atualizar, gestao } from './estado.js';
 import { rpc, funcao, explicar } from './servidor.js';
 import {
@@ -40,10 +40,12 @@ function pintar() {
   resumo.textContent = !estado.pronto
     ? 'Carregando…'
     : `${a.enviados_hoje ? plural(a.enviados_hoje, 'aviso automático enviado hoje', 'avisos automáticos enviados hoje') : 'Nenhum aviso automático enviado hoje'}.${!f && !n ? ' Ninguém para avisar agora.' : ''}`;
-  problemas.replaceChildren(
-    ...(a.com_problema || []).map((x) =>
+  redesenhar(
+    problemas,
+    (a.com_problema || []).map((x) =>
       h(
         'article.item' + (x.situacao === 'incerto' ? '.amarelo' : '.vermelho'),
+        { dados: { id: x.encomenda_id } },
         h('b', `${unidade(x)} · ${nomeDe(x)}`),
         h(
           'p.miudo',
@@ -89,25 +91,22 @@ function pintar() {
       ),
     ),
   );
-  semFone.replaceChildren(
-    ...(s.length
-      ? [
-          h(
-            'details.cartao',
-            h('summary', `${plural(s.length, 'encomenda nova', 'encomendas novas')} sem telefone no cadastro`),
-            ...s.map((e) => h('p', h('b', unidade(e)), ` · ${nomeDe(e)} · ${e.codigo}`)),
-            h(
-              'p.miudo',
-              gestao()
-                ? 'Complete o telefone em Moradores e avise de novo.'
-                : 'Peça à Gestão para completar o telefone.',
-            ),
-          ),
-        ]
-      : []),
+  redesenhar(
+    semFone,
+    s.length > 0 &&
+      h(
+        'details.cartao',
+        h('summary', `${plural(s.length, 'encomenda nova', 'encomendas novas')} sem telefone no cadastro`),
+        s.map((e) => h('p', h('b', unidade(e)), ` · ${nomeDe(e)} · ${e.codigo}`)),
+        h(
+          'p.miudo',
+          gestao() ? 'Complete o telefone em Moradores e avise de novo.' : 'Peça à Gestão para completar o telefone.',
+        ),
+      ),
   );
   const v = paraReaviso();
-  reaviso.replaceChildren(
+  redesenhar(
+    reaviso,
     h('strong', icone('clock-exclamation'), 'Paradas há 7 dias ou mais'),
     h(
       'p.miudo',
@@ -123,6 +122,7 @@ function pintar() {
               type: 'button',
               disabled: !!f,
               onclick: async () => {
+                const v = paraReaviso(); // a conta do momento do toque
                 if (
                   await perguntar(
                     `Lembrar ${plural(v.length, 'encomenda parada', 'encomendas paradas')}?`,

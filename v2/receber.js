@@ -12,6 +12,7 @@ import {
   toque,
   plural,
   telaPintada,
+  redesenhar,
 } from './tela.js';
 import { estado, mudou, moradorDe, pendentesDa, comRastreio, atualizar as buscarNovidades } from './estado.js';
 import { identificar, buscarMoradores, simples } from './achar.js';
@@ -441,7 +442,8 @@ function pintarUltima() {
   if (!ultima) return;
   const { e, impressao: i } = ultima;
   faixa.className = 'faixa' + (i === 'falta' || i === 'falhou' ? ' pendente' : '');
-  faixa.replaceChildren(
+  redesenhar(
+    faixa,
     icone('circle-check'),
     h(
       'div',
@@ -474,11 +476,12 @@ function pintarLeitura(c) {
   if (leitura.hidden) return;
   const l = c.lido,
     tem = l && (l.nome || l.apartamento || l.bloco);
-  leitura.replaceChildren(
+  redesenhar(
+    leitura,
     c.mini ? h('img.mini', { src: c.mini, alt: 'Foto da etiqueta' }) : h('div.mini'),
     h(
       'div.leitura-texto',
-      { role: 'status' },
+      { role: 'status', dados: { op: c.op } },
       c.lendo
         ? [h('b.selo.azul', h('i.giro'), 'Lendo a etiqueta'), h('span', 'Se preferir, já busque o morador.')]
         : c.falhaLeitura
@@ -515,12 +518,13 @@ function pintarMorador(c) {
   const m = c.morador,
     trava = c.situacao === 'salvando' || c.situacao === 'sem-resposta',
     outro = m && c.por === 'porteiro' && c.achado?.certo && c.achado.certo.id !== m.id ? c.achado.certo : null;
-  escolhido.replaceChildren(
+  redesenhar(
+    escolhido,
     ...(m
       ? [
           h(
             'div.escolhido',
-            { role: 'status' },
+            { role: 'status', dados: { op: c.op } },
             h('div.apto', m.apartamento || '?', m.bloco && h('small', 'Bl ' + m.bloco)),
             h(
               'div',
@@ -546,6 +550,7 @@ function pintarMorador(c) {
           outro &&
             h(
               'div.alerta',
+              { dados: { id: outro.id } },
               icone('alert-triangle'),
               h('span', `A etiqueta parece ser de ${outro.nome}, ${unidade(outro)}.`),
               h('button.link', { type: 'button', onclick: () => escolher(outro) }, 'Trocar'),
@@ -556,16 +561,19 @@ function pintarMorador(c) {
   );
   const s = !m && !c.lendo && c.achado?.lista.length ? c.achado : null;
   mostrar(sugestoes, !!s);
-  if (!s) sugestoes.replaceChildren();
+  if (!s) redesenhar(sugestoes);
   else
-    sugestoes.replaceChildren(
+    redesenhar(
+      sugestoes,
       h(
         'p.rotulo',
         s.temNome && s.unidade && !s.nomeNaUnidade
           ? 'Este nome não está no cadastro do apartamento. Quem é?'
           : 'Quem é o morador?',
       ),
-      ...s.lista.map((x) => h('button.resultado', { type: 'button', onclick: () => escolher(x) }, linhaMorador(x))),
+      ...s.lista.map((x) =>
+        h('button.resultado', { type: 'button', dados: { id: x.id }, onclick: () => escolher(x) }, linhaMorador(x)),
+      ),
     );
   mostrar(busca.raiz, !m);
 }
@@ -606,8 +614,9 @@ function pintarAlerta(c) {
   const r = jaRegistrada(c);
   mostrar(escolhaCaixa, !!r);
   mostrar(confirma, !r);
-  if (!r) return alerta.replaceChildren();
-  alerta.replaceChildren(
+  if (!r) return redesenhar(alerta);
+  redesenhar(
+    alerta,
     h(
       'div.alerta.forte',
       { role: 'alert' },
@@ -629,7 +638,8 @@ function pintarDetalhes(c) {
   const resumo = [c.transportadora, c.rastreio, c.peso && c.peso + ' kg', c.obs].filter(Boolean).join(' · ');
   const trava = c.situacao === 'salvando' || c.situacao === 'sem-resposta'; // o pedido já saiu: mudar agora não valeria
   if (!editando || trava)
-    return detalhes.replaceChildren(
+    return redesenhar(
+      detalhes,
       h(
         'div.resumo',
         icone('truck-delivery'),
@@ -742,10 +752,12 @@ function pintarDetalhes(c) {
 }
 function pintarRestos() {
   mostrar(restos, vazia(caixa));
-  restos.replaceChildren(
-    ...semConfirmar.map((c) =>
+  redesenhar(
+    restos,
+    semConfirmar.map((c) =>
       h(
         'div.alerta.forte',
+        { dados: { op: c.op } },
         icone('wifi-off'),
         h(
           'div',
@@ -781,14 +793,16 @@ function pintar() {
   barra.classList.toggle('sem-morador', !m);
   confirma.disabled = s === 'salvando' || !m;
   confirma.classList.toggle('esperando', s === 'salvando');
-  confirma.replaceChildren(
+  redesenhar(
+    confirma,
     ...(s === 'salvando'
       ? [h('i.giro'), 'Salvando…']
       : s === 'sem-resposta'
         ? [icone('refresh'), 'Tentar de novo']
         : [icone('circle-check'), m ? (imprimeAqui ? 'Confirmar e imprimir' : 'Confirmar') : 'Escolha o morador']),
   );
-  aviso2.replaceChildren(
+  redesenhar(
+    aviso2,
     ...(s === 'sem-resposta'
       ? [
           icone('wifi-off'),

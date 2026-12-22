@@ -88,13 +88,23 @@ function soCupom(c, w, h) {
 }
 
 const FAZ = {
-  /** Um quadro do vídeo: lê inteiro (cupom de perto) e, na vez seguinte, só o meio com mais detalhe (cupom longe). */
+  /** Um quadro do vídeo. Uma leitura por quadro, alternando: o meio reduzido (rápido, acha na distância normal),
+   *  o quadro inteiro (cupom fora do centro) e o meio com mais detalhe (cupom longe). */
   async quadro({ img, alvo }) {
     const { width: w, height: h } = img;
     let r = await comNativo(img);
     if (r === undefined) {
-      const l = Math.min(w, h) * 0.72;
-      r = vez++ % 2 ? comJsQr(img, (w - l) / 2, (h - l) / 2, l, l, 620) : comJsQr(img, 0, 0, w, h, 900);
+      const l = Math.min(w, h) * 0.72,
+        meio = [(w - l) / 2, (h - l) / 2, l, l];
+      r = comJsQr(
+        img,
+        ...[
+          [...meio, 480],
+          [0, 0, w, h, 900],
+          [...meio, 480],
+          [...meio, 620],
+        ][vez++ % 4],
+      );
     }
     if (!r?.cantos) {
       img.close();

@@ -1,5 +1,5 @@
 // Início: as duas tarefas do dia na frente; os números ficam menores, embaixo, e abrem a lista correspondente.
-import { h, icone } from './tela.js';
+import { h, icone, redesenhar } from './tela.js';
 import { estado, falta } from './estado.js';
 import { ir } from './rotas.js';
 import { cartaoAvisos } from './avisar.js';
@@ -31,14 +31,14 @@ const numero = ([filtro, texto, ic, cor, conta]) => {
   const n = estado.pronto ? conta() : null;
   return h(
     'button.numero' + (cor && n ? '.' + cor : ''),
-    { type: 'button', onclick: () => ir('encomendas', { filtro, limpa: true }) },
+    { type: 'button', dados: { filtro }, onclick: () => ir('encomendas', { filtro, limpa: true }) },
     h('b', n == null ? '…' : n.toLocaleString('pt-BR')),
     h('span', icone(ic), texto),
   );
 };
 function pintar() {
   data.textContent = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' });
-  numeros.replaceChildren(...NUMEROS.map(numero), ...SO_SE_HOUVER.filter((x) => estado.pronto && x[4]()).map(numero));
+  redesenhar(numeros, NUMEROS.map(numero), SO_SE_HOUVER.filter((x) => estado.pronto && x[4]()).map(numero));
   avisos.pintar();
 }
 const tela = document.querySelector('#tela-inicio'); // os dois botões já vêm prontos no index.html, para aparecerem antes de tudo
