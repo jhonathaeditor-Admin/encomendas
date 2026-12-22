@@ -42,6 +42,9 @@ export async function acordarEnvio(jaPedido = false) {
   if (r?.ok === false) throw new Falha('versao', r.erro);
 }
 
+/** Por que o servidor não envia: função que não existe ainda, segredo que falta, conta recusada… */
+export const porqueNaoEnvia = (e) =>
+  /ainda não foi ligada/.test(e.message) ? 'O envio automático ainda não foi ligado no servidor.' : explicar(e);
 /** Põe na fila e manda enviar. id = uma encomenda só; sem id, todas as que faltam. */
 export async function avisar(tipo = 'chegada', id = null, foraDeHora = false) {
   const r = ritmo();
@@ -84,11 +87,7 @@ export async function avisar(tipo = 'chegada', id = null, foraDeHora = false) {
   } catch (e) {
     if (e.tipo === 'versao') {
       avisosMudaram((await rpc('v2_parar_avisos').catch(() => null))?.avisos);
-      mensagem(
-        `${/WhatsApp/.test(e.message) ? e.message : 'O envio automático ainda não foi ligado no servidor.'} Por enquanto, use "Avisar" em cada encomenda.`,
-        'aviso',
-        { chave: 'avisos' },
-      );
+      mensagem(`${porqueNaoEnvia(e)} Por enquanto, use "Avisar" em cada encomenda.`, 'aviso', { chave: 'avisos' });
       return false;
     }
     acordado = 0; // sem resposta agora: a fila já está gravada e será acordada na próxima atualização

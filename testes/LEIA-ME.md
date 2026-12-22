@@ -46,6 +46,8 @@ Abre um navegador na versão 2 com a câmera simulada. As contas de teste são `
 testes/medir/comparar.sh /tmp/medidas && node testes/medir/resumo.mjs /tmp/medidas/antes /tmp/medidas/depois
 ```
 
+Para medir só uma parte, escreva o nome dela depois da pasta: `abrir`, `busca`, `receber`, `baixa` ou `lote`.
+
 Um robô faz o mesmo roteiro nas duas versões: toca, rola e digita como uma pessoa e conta cada ação. As condições são as mesmas: tela de 360 por 592, processador seis vezes mais lento, internet de 60 ms e 10 Mb/s e os tempos de servidor vistos em uso real. As esperas são medidas; o tempo humano é um modelo e aparece separado.
 
 O que o robô não consegue medir, porque depende do aparelho: abrir o aplicativo de câmera do Android, voltar da impressão do RawBT, foco e luz da câmera real.

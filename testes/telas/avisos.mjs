@@ -147,7 +147,7 @@ test('função que recusa a conta: explica, não prende a fila e não pede para 
   await cartao()
     .getByRole('button', { name: /Avisar moradores/ })
     .click();
-  await p.locator('.mensagem', { hasText: 'ainda não foi ligado no servidor' }).waitFor();
+  await p.locator('.mensagem', { hasText: 'O servidor não aceitou o pedido.' }).waitFor();
   assert.equal(await p.locator('#entrada').isVisible(), false);
   assert.equal(await T.numero(`select count(*) from avisos_fila where situacao='na_fila'`), 0);
   sim.cfg.falhas = [];

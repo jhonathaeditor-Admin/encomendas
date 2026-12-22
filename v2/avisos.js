@@ -11,6 +11,7 @@ import {
   ritmo,
   guardarRitmo,
   RITMO_PADRAO,
+  porqueNaoEnvia,
 } from './avisar.js';
 
 const VIVO = ['na_fila', 'enviando', 'incerto'],
@@ -199,7 +200,7 @@ async function testar(ev) {
     const r = await funcao('enviar-avisos', { acao: 'teste', numero: d.length > 11 ? d : '55' + d }, 25_000);
     situacao.textContent = r.ok ? 'Enviado! Confira no WhatsApp.' : `Não enviado: ${r.erro || 'o WhatsApp recusou'}`;
   } catch (e) {
-    situacao.textContent = e.tipo === 'versao' ? 'O envio automático ainda não foi ligado no servidor.' : explicar(e);
+    situacao.textContent = porqueNaoEnvia(e);
   } finally {
     teste.disabled = false;
   }
