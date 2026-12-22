@@ -20,14 +20,7 @@ import { estado, mudou, pendentesDa } from './estado.js';
 import { buscarEncomendas, codigoDoCupom } from './achar.js';
 import { gravar, rpc, semResposta, explicar } from './servidor.js';
 import { Visor, LeitorQr, jpegs, qrDaFoto, GUARDAR } from './camera.js';
-import {
-  guardarFoto,
-  liberarFoto,
-  descartarFotos,
-  guardarOperacao,
-  esquecerOperacao,
-  operacoesGuardadas,
-} from './fotos.js';
+import { guardarFoto, guardarOperacao, guardarNoAparelho, encerrarOperacao, operacoesGuardadas } from './fotos.js';
 import { verFoto, desfazerBaixa } from './acoes.js';
 import { campoBusca } from './busca.js';
 
@@ -206,21 +199,22 @@ function confirmar(quem) {
     },
     { id, codigo, nome, apartamento, bloco } = a.e;
   const foto = a.foto === 'qr' ? jpegs({}, [GUARDAR]).then(([b]) => b) : Promise.resolve(a.foto); // pedido agora: o quadro guardado ainda é o deste cupom
-  r.noAparelho = Promise.all([
-    guardarOperacao({
+  guardarNoAparelho(r, async () => {
+    await guardarOperacao({
       id: op,
       tipo: 'baixa',
       pedido: r.pedido,
       e: { id, codigo, nome, apartamento, bloco },
       criada: Date.now(),
-    }),
-    foto.then((b) => {
-      r.foto = b;
-      r.mini = URL.createObjectURL(b);
-      return guardarFoto({ operacao: op, tipo: 'baixa', blob: b });
-    }),
-  ]).catch(() => {
-    r.semFoto = true;
+    });
+    try {
+      r.foto = await foto;
+      r.mini = URL.createObjectURL(r.foto);
+      await guardarFoto({ operacao: op, tipo: 'baixa', blob: r.foto });
+    } catch {
+      r.semFoto = true;
+    }
+    pintarRecentes();
   });
   recentes.unshift(r);
   recentes = recentes.filter((v, i) => {
@@ -240,21 +234,16 @@ async function enviar(r) {
       r.lenta = true;
       pintarRecentes();
     });
-    await r.noAparelho;
     concluir(r, v);
   } catch (e) {
     r.erro = explicar(e);
     r.situacao = semResposta(e) || e.tipo === 'sessao' ? 'sem-resposta' : 'erro';
-    if (r.situacao === 'erro') largar(r);
+    if (r.situacao === 'erro') encerrarOperacao(r, false);
     sinal.errado();
     pintarRecentes();
     reenviarDepois();
   }
 }
-const largar = (r) => {
-  esquecerOperacao(r.op);
-  descartarFotos(r.op);
-};
 function concluir(r, v) {
   if (v.encomenda) {
     r.e = v.encomenda;
@@ -263,11 +252,10 @@ function concluir(r, v) {
   r.lenta = false;
   if (v.situacao === 'baixada' || v.situacao === 'ja_gravada') {
     r.situacao = 'registrada';
-    esquecerOperacao(r.op);
-    liberarFoto(r.op);
+    encerrarOperacao(r, true);
     sinal.certo();
   } else {
-    largar(r);
+    encerrarOperacao(r, false);
     sinal.errado();
     r.situacao = { ja_retirada: 'ja-retirada', desfeita_depois: 'desfeita' }[v.situacao] || 'erro';
     if (r.situacao === 'erro') {

@@ -3,7 +3,7 @@
 import { writeFileSync } from 'node:fs';
 import { iniciar, abrirNavegador, novaPagina, SITE } from '../navegador.mjs';
 import * as A from './antes.mjs';
-import { montarLote, fotoEtiqueta } from './cenario.mjs';
+import { montarLote, fotoEtiqueta, partes } from './cenario.mjs';
 import { estat } from './porteiro.mjs';
 import { instalarCamera, fotografarCupons } from './camera.mjs';
 const [parte, arg = ''] = (process.argv[2] || 'receber:1').split(':'),
@@ -128,6 +128,15 @@ try {
       cartoes: estat(R.itens.map((x) => x.cartoes)),
       teclas: estat(R.itens.map((x) => x.teclas)),
     };
+  }
+  const ROTAS = {
+    leitura: /ler-etiqueta/,
+    salvar: /POST \/rest\/v1\/encomendas/,
+    confirmar: /storage|PATCH \/rest\/v1\/encomendas/,
+  };
+  for (const x of R.itens || []) {
+    x.partes = Object.fromEntries(Object.entries(x.em || {}).map(([k, [a, b]]) => [k, partes(sim, a, b, ROTAS[k])]));
+    delete x.em;
   }
   console.log(process.argv[2], JSON.stringify(R.resultado), R.erros?.length ? 'ERROS ' + R.erros : '');
   if (saida) writeFileSync(saida, JSON.stringify(R));

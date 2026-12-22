@@ -1,19 +1,25 @@
 // Receber encomenda: fotografar → conferir o morador → confirmar. O cupom sai sozinho e a câmera já fica pronta para a próxima caixa.
-import { h, icone, mostrar, mensagem, tirarMensagem, sinal, unidade, nomeDe, haQuanto, toque, plural } from './tela.js';
+import {
+  h,
+  icone,
+  mostrar,
+  mensagem,
+  tirarMensagem,
+  sinal,
+  unidade,
+  nomeDe,
+  haQuanto,
+  toque,
+  plural,
+  telaPintada,
+} from './tela.js';
 import { estado, mudou, moradorDe, pendentesDa, comRastreio, atualizar as buscarNovidades } from './estado.js';
 import { identificar, buscarMoradores, simples } from './achar.js';
 import { gravar, funcao, rpc, semResposta, explicar, Falha } from './servidor.js';
 import { Visor, jpegs, GUARDAR, PARA_IA } from './camera.js';
 import { imprimeAqui, aindaPodeAbrir, aquecerCupom } from './cupom.js';
 import { imprimirCupom } from './acoes.js';
-import {
-  guardarFoto,
-  liberarFoto,
-  descartarFotos,
-  guardarOperacao,
-  esquecerOperacao,
-  operacoesGuardadas,
-} from './fotos.js';
+import { guardarFoto, guardarOperacao, guardarNoAparelho, encerrarOperacao, operacoesGuardadas } from './fotos.js';
 import { campoBusca } from './busca.js';
 
 const TRANSPORTADORAS = [
@@ -188,20 +194,21 @@ async function fotografar(fonte) {
   sinal.leu();
   pintar();
   try {
-    const [ia, guardar] = await jpegs(fonte, [PARA_IA, GUARDAR]);
-    if (c !== caixa) return;
-    c.paraIa = ia;
-    c.foto = guardar;
-    c.mini = URL.createObjectURL(guardar);
-    pintar();
+    c.fotografando = jpegs(fonte, [PARA_IA, GUARDAR], (i, v) => {
+      if (i || c !== caixa) return;
+      c.paraIa = v;
+      ler(c); // a leitura já sai: não espera a cópia que vai ser guardada
+    }).then(([, guardar]) => {
+      c.foto = guardar;
+      if (c === caixa) c.mini = URL.createObjectURL(guardar);
+    });
+    await c.fotografando;
+    if (c === caixa) pintar();
   } catch {
-    if (c === caixa) {
-      recomecar();
-      mensagem('Não consegui usar esta foto. Tire outra.', 'erro', { chave: 'foto' });
-    }
-    return;
+    if (c !== caixa) return;
+    recomecar();
+    mensagem('Não consegui usar esta foto. Tire outra.', 'erro', { chave: 'foto' });
   }
-  ler(c);
 }
 async function ler(c) {
   c.lendo = true;
@@ -209,6 +216,7 @@ async function ler(c) {
   pintar();
   try {
     const r = await funcao('ler-etiqueta', { imagemBase64: c.paraIa, mime: 'image/jpeg' }, 20_000);
+    await c.fotografando;
     if (c !== caixa) return;
     if (!r?.ok) throw new Falha('recusado', 'leitura');
     usarLeitura(c, r.dados || {});
@@ -276,32 +284,28 @@ async function confirmar() {
     p_obs: c.obs || null,
     p_outra_caixa: c.outraCaixa,
   };
-  const noAparelho = Promise.all([
-    guardarOperacao({ id: c.op, tipo: 'recebimento', pedido: c.pedido, criada: Date.now() }),
-    c.foto && guardarFoto({ operacao: c.op, tipo: 'recebimento', blob: c.foto }),
-  ]);
+  guardarNoAparelho(c, async () => {
+    await guardarOperacao({ id: c.pedido.p_id, tipo: 'recebimento', pedido: c.pedido, criada: Date.now() });
+    await c.fotografando?.catch(() => {});
+    if (c.foto) await guardarFoto({ operacao: c.pedido.p_id, tipo: 'recebimento', blob: c.foto });
+  });
   try {
     const r = await gravar('v2_registrar', c.pedido, () => {
       c.lenta = true;
       pintar();
     });
-    await noAparelho;
     concluir(c, r);
   } catch (e) {
     c.situacao = semResposta(e) || e.tipo === 'sessao' ? 'sem-resposta' : 'erro';
     c.erro = explicar(e);
     sinal.errado();
-    if (c.situacao === 'erro') {
-      esquecerOperacao(c.op);
-      descartarFotos(c.op);
-    }
+    if (c.situacao === 'erro') encerrarOperacao(c, false);
     pintar();
   }
 }
 function concluir(c, r) {
   if (r.situacao === 'gravada' || r.situacao === 'ja_gravada') {
-    esquecerOperacao(c.op);
-    liberarFoto(c.op);
+    encerrarOperacao(c, true);
     mudou(r.encomenda);
     sinal.certo();
     ultima = { e: r.encomenda, impressao: '' };
@@ -312,8 +316,7 @@ function concluir(c, r) {
     if (!toque) busca.focar();
     return;
   }
-  esquecerOperacao(c.op);
-  descartarFotos(c.op);
+  encerrarOperacao(c, false);
   c.situacao = 'aberta';
   if (r.situacao === 'rastreio_repetido') {
     c.repetida = r.encomenda;
@@ -341,6 +344,7 @@ async function imprimirUltima(automatica) {
     u.impressao = 'no-pda';
     return pintarUltima();
   }
+  if (automatica) await telaPintada(); // primeiro aparece "Registrada"; o cupom vem logo em seguida
   if (automatica && !aindaPodeAbrir()) {
     u.impressao = 'falta';
     return pintarUltima();
@@ -361,8 +365,7 @@ async function recuperar() {
     try {
       const r = await rpc('v2_consultar_operacao', { p_id: o.id });
       if (r.situacao === 'gravada') {
-        esquecerOperacao(o.id);
-        liberarFoto(o.id);
+        encerrarOperacao({ op: o.id }, true);
         if (r.encomenda) {
           ultima = { e: r.encomenda, impressao: r.encomenda.impresso ? 'enviada' : 'falta' };
           mudou(r.encomenda);
@@ -398,11 +401,10 @@ async function resolver(c, botao) {
     mensagem(explicar(e), 'erro', { chave: 'resolver' });
   }
 }
-async function largar(c) {
+function largar(c) {
   semConfirmar = semConfirmar.filter((x) => x !== c);
   pintar();
-  await esquecerOperacao(c.op);
-  await descartarFotos(c.op);
+  encerrarOperacao(c, false);
 }
 addEventListener('online', () => {
   if (caixa.situacao === 'sem-resposta') confirmar();

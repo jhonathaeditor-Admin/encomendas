@@ -93,7 +93,8 @@ export async function iniciar({
   }
   const banco = new Banco({ banco: nomeBanco });
   await banco.pronto;
-  const cfg = { tempos: true, falhas: [], ia: [], aceleracao: 1, semente: 7 },
+  // trabalhador: quantas vezes mais lento fica o processamento de imagem da versão 2 (o navegador só atrasa a página, não o trabalhador)
+  const cfg = { tempos: true, falhas: [], ia: [], aceleracao: 1, semente: 7, trabalhador: 1 },
     registro = [],
     mensagens = [],
     sessoes = new Map(),
@@ -325,13 +326,17 @@ export async function iniciar({
     '/npm/jsqr@1.4.0/dist/jsQR.js': 'jsQR.js',
   };
   function estatico(host, p) {
-    const ch = host + p;
+    const ch = host + p + '|' + cfg.trabalhador;
     let a = null,
       tr = null;
     if (host === SITE && p.startsWith('/encomendas/')) {
       a = path.join(RAIZ, decodeURIComponent(p.slice(12)) || 'index.html');
       if (!a.startsWith(RAIZ)) return null;
       if (existsSync(a) && statSync(a).isDirectory()) a = path.join(a, 'index.html');
+      if (p.endsWith('/imagens-worker.js') && cfg.trabalhador > 1)
+        tr = (s) =>
+          s.replace('await FAZ[faz](d, ', 'await devagar(faz, d, ') +
+          `\nasync function devagar(faz, d, aoSair) { let t = performance.now(); const gastar = () => { const fim = performance.now() + (performance.now() - t) * ${cfg.trabalhador - 1}; while (performance.now() < fim); t = performance.now(); }; const r = await FAZ[faz](d, (...x) => { gastar(); aoSair(...x); }); gastar(); return r; }`;
     } else if (BIBS[p]) {
       a = path.join(bibliotecas, BIBS[p]);
       if (p.includes('qrcode')) tr = (s) => s.replace(/export default qrcode;.*\s*$/, '');
@@ -425,7 +430,14 @@ export async function iniciar({
         });
         return;
       }
-      const r = { rota: u.pathname, busca: u.search, metodo: req.method, inicio: t0, entrada: bruto.length };
+      const r = {
+        rota: u.pathname,
+        busca: u.search,
+        metodo: req.method,
+        inicio: t0,
+        recebido: performance.now(), // corpo inteiro chegou: daqui em diante é o servidor trabalhando
+        entrada: bruto.length,
+      };
       const falha = cfg.falhas.find(
         (f) => f.vezes !== 0 && new RegExp(f.rota).test(`${req.method} ${u.pathname}${u.search}`),
       );

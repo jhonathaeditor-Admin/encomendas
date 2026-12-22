@@ -12,6 +12,7 @@ export async function instalarCamera(ctx) {
         const i = new Image();
         i.onload = () => {
           est.img = i;
+          est.pintar?.(); // aparece na hora
           ok();
         };
         i.src = url;
@@ -38,7 +39,9 @@ export async function instalarCamera(ctx) {
         }
       };
       pintar();
-      const t = setInterval(pintar, 80),
+      est.pintar = pintar;
+      // imagem parada: repintar só de vez em quando, para a câmera de mentira não gastar o processador que se quer medir
+      const t = setInterval(pintar, 250),
         s = cv.captureStream(15);
       await new Promise((r) => setTimeout(r, 450)); // abrir a câmera leva um tempo
       for (const tr of s.getTracks()) {

@@ -122,7 +122,7 @@ document.addEventListener('visibilitychange', () => {
 let trab = null,
   n = 0;
 const esperando = new Map();
-function pedir(faz, d, levar = []) {
+function pedir(faz, d, levar = [], aoSair) {
   if (!trab) {
     trab = new Worker(new URL('imagens-worker.js', import.meta.url));
     const soltar = () => {
@@ -130,8 +130,9 @@ function pedir(faz, d, levar = []) {
       esperando.clear();
       trab = null;
     };
-    trab.onmessage = ({ data: { id, r, erro } }) => {
+    trab.onmessage = ({ data: { id, r, erro, i, v } }) => {
       const p = esperando.get(id);
+      if (i !== undefined) return p?.[2]?.(i, v); // uma das saídas já está pronta
       esperando.delete(id);
       if (erro) p?.[1](new Error(erro));
       else p?.[0](r);
@@ -139,15 +140,16 @@ function pedir(faz, d, levar = []) {
     trab.onerror = soltar;
   }
   return new Promise((ok, erro) => {
-    esperando.set(++n, [ok, erro]);
+    esperando.set(++n, [ok, erro, aoSair]);
     trab.postMessage({ id: n, faz, ...d }, levar);
   });
 }
 export const aquecer = () => {
   if (window.OffscreenCanvas) pedir('jpegs', { saidas: [] }).catch(() => {});
 };
-/** JPEGs de um quadro da câmera, de um arquivo ou (sem nenhum dos dois) do último quadro em que apareceu QR. */
-export const jpegs = ({ img, arquivo } = {}, saidas) => pedir('jpegs', { img, arquivo, saidas }, img ? [img] : []);
+/** JPEGs de um quadro da câmera, de um arquivo ou (sem nenhum dos dois) do último quadro em que apareceu QR. aoSair(i, jpeg) avisa a cada um que fica pronto. */
+export const jpegs = ({ img, arquivo } = {}, saidas, aoSair) =>
+  pedir('jpegs', { img, arquivo, saidas }, img ? [img] : [], aoSair);
 /** Procura o QR numa foto parada (arquivo ou quadro da câmera) e a deixa guardada para jpegs(). */
 export const qrDaFoto = (arquivo, rapido = false) =>
   pedir('foto', { arquivo, rapido }, arquivo instanceof ImageBitmap ? [arquivo] : []);

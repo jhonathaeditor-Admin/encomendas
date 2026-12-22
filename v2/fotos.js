@@ -28,7 +28,7 @@ async function na(loja, modo, fn) {
 
 // ---------- gravações sem confirmação ----------
 export const guardarOperacao = (o) => na('operacoes', 'readwrite', (l) => l.put(o)).catch(() => {}); // sem gaveta (aba anônima), segue só na memória
-export const esquecerOperacao = (id) => na('operacoes', 'readwrite', (l) => l.delete(id)).catch(() => {});
+const esquecerOperacao = (id) => na('operacoes', 'readwrite', (l) => l.delete(id)).catch(() => {});
 export const operacoesGuardadas = () => na('operacoes', 'readonly', (l) => l.getAll()).catch(() => []);
 
 // ---------- fila de fotos ----------
@@ -70,7 +70,7 @@ export async function guardarFoto({ operacao, tipo, versao = 1, blob, pronta = f
   }
 }
 /** A operação foi confirmada: a foto dela pode subir. */
-export async function liberarFoto(operacao) {
+async function liberarFoto(operacao) {
   for (const f of await todas())
     if (f.operacao === operacao && !f.pronta) {
       f.pronta = true;
@@ -81,11 +81,21 @@ export async function liberarFoto(operacao) {
   enviarFotos();
   setTimeout(contar, 13_000);
 }
+/** O que uma caixa ou baixa guarda no aparelho entra em fila (x.noAparelho): nada é apagado antes de terminar de entrar. */
+export const guardarNoAparelho = (x, fn) => (x.noAparelho = Promise.resolve(x.noAparelho).then(fn));
+/** Fim da operação: a foto fica e sobe (fica = true) ou tudo é jogado fora. */
+export function encerrarOperacao(x, fica) {
+  const { op } = x;
+  return guardarNoAparelho(x, async () => {
+    await (fica ? liberarFoto(op) : descartarFotos(op));
+    await esquecerOperacao(op);
+  });
+}
 async function apagar(chave) {
   memoria.delete(chave);
   await na('fotos', 'readwrite', (l) => l.delete(chave)).catch(() => {});
 }
-export async function descartarFotos(operacao) {
+async function descartarFotos(operacao) {
   for (const f of await todas()) if (f.operacao === operacao) await apagar(f.chave);
   await contar();
 }

@@ -27,7 +27,7 @@ const psql = (...c) =>
   );
 
 export async function montar(nome, { modelo = process.env.MODELO || 'depois' } = {}) {
-  const banco = 't_' + nome;
+  const banco = 't_' + nome + (process.env.SUFIXO || ''); // SUFIXO: rodar o mesmo arquivo duas vezes ao mesmo tempo
   psql(`drop database if exists ${banco} with (force)`, `create database ${banco} template ${modelo}`);
   const sim = await iniciar({ banco }),
     nav = await abrirNavegador(sim);

@@ -38,6 +38,7 @@ export async function receber(p, caixa, foto, sim) {
     return getComputedStyle(c).display === 'none' && document.getElementById('ocr-status').innerHTML !== '';
   }, 60000);
   m.leitura = performance.now() - t;
+  m.em = { leitura: [t, t + m.leitura] };
   await p.conferir();
   const c = caixa.morador,
     alvo = `Apto ${c.apartamento} Bl ${c.bloco} — ${c.nome}`,
@@ -70,6 +71,7 @@ export async function receber(p, caixa, foto, sim) {
     30000,
   );
   m.salvar = performance.now() - t;
+  m.em.salvar = [t, t + m.salvar];
   m.codigo = (await pag.textContent('#r-recibo .cod')).trim();
   const n = pag.impressoes.length;
   await p.tocar(pag.locator('#r-recibo button', { hasText: 'Imprimir cupom' }));
@@ -105,6 +107,7 @@ export async function baixarPorQr(p, cupom) {
     40000,
   );
   m.confirmar = performance.now() - t;
+  m.em = { confirmar: [t, t + m.confirmar] };
   return m;
 }
 export async function buscar(p, unidade) {

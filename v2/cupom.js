@@ -16,8 +16,19 @@ const biblioteca = () =>
       qr = null;
       throw e;
     }));
+/** Desenha um cupom de mentira com a tela parada: o primeiro de verdade sai tão rápido quanto os outros. */
+let quente = false;
 export const aquecerCupom = () => {
-  biblioteca().catch(() => {});
+  if (quente || !android) return;
+  quente = true;
+  const folga = window.requestIdleCallback || ((f) => setTimeout(f, 1200));
+  folga(() =>
+    desenharCupom({ apartamento: '101', bloco: '01', nome: 'Teste', codigo: 'TESTE', recebida_em: new Date() })
+      .then(paraImpressora)
+      .catch(() => {
+        quente = false;
+      }),
+  );
 };
 
 function desenharQr(ctx, criar, texto, x, y, lado) {

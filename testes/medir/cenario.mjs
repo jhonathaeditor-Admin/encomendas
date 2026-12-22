@@ -64,6 +64,24 @@ export async function montarLote(sim, semente = 11) {
   lote.splice(12, 0, { ...L[2], tipo: 'leitura repetida', repetida: true });
   return lote;
 }
+/** Em que foi gasto o tempo entre `a` e `b` (performance.now() deste processo): envio, servidor e o resto (página + idas e voltas da internet). */
+export function partes(sim, a, b, rota) {
+  const v = sim.registro.filter(
+      (r) => r.inicio >= a && r.inicio <= b && r.metodo !== 'OPTIONS' && rota.test(r.metodo + ' ' + r.rota),
+    ),
+    soma = (f) => v.reduce((t, r) => t + f(r), 0),
+    envio = soma((r) => r.recebido - r.inicio),
+    servidor = soma((r) => r.fim - r.recebido);
+  return {
+    total: b - a,
+    envio,
+    servidor,
+    banco: soma((r) => r.msBanco || 0),
+    pagina: b - a - envio - servidor,
+    chamadas: v.length,
+    kb: soma((r) => r.entrada) / 1024,
+  };
+}
 // Foto de etiqueta com o tamanho da câmera de um celular (8 megapixels), gerada na hora.
 export async function fotoEtiqueta(nav, w = 2448, h = 3264) {
   const p = await nav.newPage();

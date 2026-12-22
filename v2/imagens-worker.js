@@ -137,7 +137,7 @@ const FAZ = {
     return { texto: r?.texto || null, inteiro: guardadoInteiro };
   },
   /** JPEGs reduzidos de uma imagem, arquivo ou do quadro guardado. saidas: [{ lado, qualidade, base64 }] */
-  async jpegs({ img, arquivo, saidas }) {
+  async jpegs({ img, arquivo, saidas }, aoSair) {
     const f = img || (arquivo ? await createImageBitmap(arquivo) : guardado);
     if (!f) throw new Error('sem imagem');
     const r = [];
@@ -148,6 +148,7 @@ const FAZ = {
       c.getContext('2d').drawImage(f, o.x, o.y, o.w, o.h, 0, 0, c.width, c.height);
       const b = await c.convertToBlob({ type: 'image/jpeg', quality: qualidade });
       r.push(base64 ? new FileReaderSync().readAsDataURL(b).split(',')[1] : b);
+      aoSair(r.length - 1, r.at(-1));
     }
     if (f !== guardado) f.close();
     return r;
@@ -157,7 +158,7 @@ let fila = Promise.resolve(); // um trabalho por vez, na ordem em que chegou
 onmessage = ({ data: { id, faz, ...d } }) => {
   fila = fila.then(async () => {
     try {
-      postMessage({ id, r: await FAZ[faz](d) });
+      postMessage({ id, r: await FAZ[faz](d, (i, v) => postMessage({ id, i, v })) });
     } catch (e) {
       postMessage({ id, erro: String(e?.message || e) });
     }

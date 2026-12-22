@@ -196,3 +196,9 @@ export const sinal = {
     vibrar(25);
   },
 };
+/** Espera a tela mostrar o que acabou de mudar (ou 120 ms, se ela estiver escondida). */
+export const telaPintada = () =>
+  new Promise((ok) => {
+    setTimeout(ok, 120);
+    requestAnimationFrame(() => setTimeout(ok));
+  });
