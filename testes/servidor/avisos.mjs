@@ -126,6 +126,27 @@ test('WhatsApp desconectado: para depois de três e o resto volta para "Falta av
     'o WhatsApp do condomínio está desconectado',
   );
 });
+test('desconectado também quando o WhatsApp responde 400: para do mesmo jeito e diz o motivo certo', async () => {
+  const ids = await preparar(6);
+  sim.cfg.zap = Array.from({ length: 9 }, () => ({
+    status: 400,
+    corpo: { response: { message: ['Error: Connection Closed'] } },
+  }));
+  await funcao({ acao: 'continuar' });
+  await fim();
+  assert.deepEqual(await situacoes(ids), [...Array(3).fill('falhou recebida'), ...Array(3).fill('cancelado recebida')]);
+  assert.equal(
+    (await rpc('v2_avisos')).com_problema.find((x) => ids.includes(x.encomenda_id)).motivo,
+    'o WhatsApp do condomínio está desconectado',
+  );
+});
+test('resposta boa que não é do WhatsApp (página de erro): fica sem confirmação, não como enviada', async () => {
+  const ids = await preparar(1);
+  sim.cfg.zap = [{ status: 200, texto: '<html>manutenção</html>' }];
+  await funcao({ acao: 'continuar' });
+  await fim();
+  assert.deepEqual(await situacoes(ids), ['incerto recebida']);
+});
 test('servidor no formato antigo: descobre e lembra', async () => {
   await preparar(3);
   sim.cfg.religar = true;
@@ -135,8 +156,8 @@ test('servidor no formato antigo: descobre e lembra', async () => {
   assert.equal(sim.mensagens.length, 3);
   sim.cfg.religar = true;
 });
-test('tempo do servidor acabando: passa a fila adiante sozinho até o fim', async () => {
-  const ids = await preparar(5);
+/** O limite de tempo da função chega depois de cada mensagem: ela precisa passar a fila adiante para si mesma. */
+async function semTempo(ids) {
   sim.cfg.folego = -1e9;
   sim.cfg.religar = true;
   const agora = Date.now;
@@ -156,7 +177,41 @@ test('tempo do servidor acabando: passa a fila adiante sozinho até o fim', asyn
   sim.cfg.religar = true;
   assert.ok(sim.trabalhos.length > 1);
   assert.deepEqual(new Set(await situacoes(ids)), new Set(['enviado notificada']));
-  assert.equal(sim.mensagens.length, 5);
+  assert.equal(sim.mensagens.length, ids.length);
+}
+test('tempo do servidor acabando: passa a fila adiante sozinho até o fim', async () => semTempo(await preparar(5)));
+test('passa adiante também quando a entrada da função só aceita a chave da pessoa', async () => {
+  sim.cfg.portao = (chave) => chave !== sim.chaveServico; // chave de serviço que não é um token de sessão
+  try {
+    await semTempo(await preparar(5));
+  } finally {
+    sim.cfg.portao = null;
+  }
+});
+test('três falhas seguidas param a fila mesmo quando ela é passada adiante no meio', async () => {
+  const ids = await preparar(6);
+  sim.cfg.zap = Array.from({ length: 9 }, () => ({
+    status: 500,
+    corpo: { response: { message: 'Connection Closed' } },
+  }));
+  sim.cfg.folego = -1e9;
+  sim.cfg.religar = true;
+  const agora = Date.now;
+  let t = 0;
+  Date.now = () => agora() + t;
+  const espiao = setInterval(() => {
+    t += 20_000; // o tempo acaba depois de cada mensagem
+  }, 5);
+  try {
+    await funcao({ acao: 'continuar' });
+    await fim();
+  } finally {
+    clearInterval(espiao);
+    Date.now = agora;
+    sim.cfg.folego = undefined;
+    sim.cfg.religar = true;
+  }
+  assert.deepEqual(await situacoes(ids), [...Array(3).fill('falhou recebida'), ...Array(3).fill('cancelado recebida')]);
 });
 test('quem não tem conta na Central não envia nada', async () => {
   await preparar(2);
@@ -174,6 +229,18 @@ test('mensagem de teste: só para número válido', async () => {
   });
   assert.equal((await funcao({ acao: 'teste', numero: '55 11 98888-7777' })).ok, true);
   assert.match(sim.mensagens[0].texto, /^Teste da Central/);
+});
+test('sem conseguir ler a fila: diz que não deu em vez de fingir que está enviando', async () => {
+  await preparar(1);
+  sim.cfg.envs = { SUPABASE_SERVICE_ROLE_KEY: 'recusada' };
+  sim.cfg.religar = true;
+  assert.deepEqual(await funcao({ acao: 'continuar' }), {
+    status: 200,
+    ok: false,
+    erro: 'O servidor não conseguiu ler a fila de avisos.',
+  });
+  sim.cfg.envs = {};
+  sim.cfg.religar = true;
 });
 test('sem os segredos do WhatsApp: avisa em vez de fingir', async () => {
   await preparar(1);

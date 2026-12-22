@@ -13,14 +13,23 @@ import {
   plural,
   telaPintada,
   redesenhar,
+  haSegundos,
 } from './tela.js';
 import { estado, mudou, moradorDe, pendentesDa, comRastreio, atualizar as buscarNovidades } from './estado.js';
 import { identificar, buscarMoradores, simples } from './achar.js';
-import { gravar, funcao, rpc, semResposta, explicar, Falha } from './servidor.js';
+import { ir } from './rotas.js';
+import { gravar, funcao, rpc, semResposta, explicar, Falha, usuario } from './servidor.js';
 import { Visor, jpegs, GUARDAR, PARA_IA } from './camera.js';
 import { imprimeAqui, aindaPodeAbrir, aquecerCupom } from './cupom.js';
 import { imprimirCupom } from './acoes.js';
-import { guardarFoto, guardarOperacao, guardarNoAparelho, encerrarOperacao, operacoesGuardadas } from './fotos.js';
+import {
+  guardarFoto,
+  guardarOperacao,
+  guardarNoAparelho,
+  encerrarOperacao,
+  operacoesGuardadas,
+  fotoGuardada,
+} from './fotos.js';
 import { campoBusca } from './busca.js';
 
 const TRANSPORTADORAS = [
@@ -69,7 +78,7 @@ let caixa = nova(),
   aberta = false,
   editando = false,
   semConfirmar = [];
-const vazia = (c) => !c.foto && !c.lendo && !c.morador;
+const vazia = (c) => !c.foto && !c.lendo && !c.morador && !c.pedido; // com pedido feito, já é uma caixa em andamento
 function recomecar() {
   if (caixa.mini) URL.revokeObjectURL(caixa.mini);
   caixa = nova();
@@ -115,7 +124,6 @@ const disparo = h(
   icone('camera'),
   'Fotografar etiqueta',
 );
-let luz = false;
 const lanterna = h(
   'button.lanterna',
   {
@@ -123,8 +131,8 @@ const lanterna = h(
     'aria-label': 'Lanterna',
     'aria-pressed': 'false',
     onclick: async () => {
-      luz = await visor.lanterna(!luz);
-      lanterna.setAttribute('aria-pressed', String(luz));
+      await visor.lanterna(!visor.luz);
+      pintarVisor();
     },
   },
   icone('bulb'),
@@ -141,6 +149,7 @@ function pintarVisor() {
   mostrar(trocaCamera, vazia(caixa) && Visor.existe());
   mostrar(disparo, s === 'ligada');
   mostrar(lanterna, s === 'ligada' && visor.temLanterna());
+  lanterna.setAttribute('aria-pressed', String(visor.luz));
   recado.replaceChildren(
     ...(s === 'ligada'
       ? []
@@ -230,7 +239,7 @@ async function ler(c) {
     if (c === caixa) {
       c.lendo = false;
       pintar();
-      if (!toque && c.morador) confirma.focus();
+      if (!toque && c.morador && !/^(INPUT|SELECT)$/.test(document.activeElement?.tagName)) confirma.focus(); // quem está digitando não perde o lugar
     }
   }
 }
@@ -249,7 +258,10 @@ function procurarMorador(c) {
     c.por = 'etiqueta';
   }
 }
+/** O pedido já saiu (ou pode ter sido gravado): trocar o morador agora mudaria só a tela, não a gravação. */
+const presa = (c) => c.situacao === 'salvando' || c.situacao === 'sem-resposta';
 function escolher(m) {
+  if (presa(caixa)) return;
   caixa.morador = m;
   caixa.por = 'porteiro';
   caixa.erro = '';
@@ -270,6 +282,8 @@ async function confirmar() {
     return;
   }
   c.situacao = 'salvando';
+  c.conta = usuario();
+  c.confirmadaEm ??= Date.now();
   c.lenta = false;
   c.erro = '';
   c.repetida = null;
@@ -291,7 +305,7 @@ async function confirmar() {
     if (c.foto) await guardarFoto({ operacao: c.pedido.p_id, tipo: 'recebimento', blob: c.foto });
   });
   try {
-    const r = await gravar('v2_registrar', c.pedido, () => {
+    const r = await gravar('v2_registrar', { ...c.pedido, p_ha: haSegundos(c.confirmadaEm) }, () => {
       c.lenta = true;
       pintar();
     });
@@ -302,19 +316,49 @@ async function confirmar() {
     sinal.errado();
     if (c.situacao === 'erro') encerrarOperacao(c, false);
     pintar();
+    insistir();
+    if (!aberta)
+      mensagem(`A caixa de ${unidade(c.morador)} ainda não foi confirmada pelo servidor.`, 'erro', {
+        chave: 'caixa',
+        rotulo: 'Abrir Receber',
+        acao: () => ir('receber'),
+      });
   }
 }
+/** Sem resposta: espera o servidor voltar a responder, sem travar a tela, e aí repete o pedido (com o mesmo número de operação). */
+let relogio,
+  vezes = 0;
+function insistir() {
+  clearTimeout(relogio);
+  const c = caixa;
+  if (c.situacao !== 'sem-resposta') {
+    vezes = 0;
+    return;
+  }
+  if (c.conta !== usuario()) return; // entrou outra conta: só repete se a pessoa mandar
+  const espera = Math.min(30_000, 3000 * 2 ** Math.min(4, vezes++));
+  relogio = setTimeout(async () => {
+    if (c !== caixa || c.situacao !== 'sem-resposta') return;
+    try {
+      await rpc('v2_consultar_operacao', { p_id: c.op }, { tentativas: 1 });
+      if (c === caixa && c.situacao === 'sem-resposta') confirmar();
+    } catch {
+      insistir();
+    }
+  }, espera);
+}
 function concluir(c, r) {
+  tirarMensagem('caixa');
   if (r.situacao === 'gravada' || r.situacao === 'ja_gravada') {
     encerrarOperacao(c, true);
     mudou(r.encomenda);
     sinal.certo();
-    ultima = { e: r.encomenda, impressao: '' };
+    ultima = { e: r.encomenda, impressao: r.encomenda.impresso ? 'enviada' : '' };
     semConfirmar = semConfirmar.filter((x) => x.op !== c.op);
     if (c === caixa) recomecar();
     else pintar();
-    imprimirUltima(true);
-    if (!toque) busca.focar();
+    if (!r.encomenda.impresso) imprimirUltima(true); // já pode ter sido impressa por Encomendas enquanto a resposta não vinha
+    if (!toque && aberta) busca.focar();
     return;
   }
   encerrarOperacao(c, false);
@@ -366,49 +410,79 @@ async function recuperar() {
     try {
       const r = await rpc('v2_consultar_operacao', { p_id: o.id });
       if (r.situacao === 'gravada') {
-        encerrarOperacao({ op: o.id }, true);
-        if (r.encomenda) {
-          ultima = { e: r.encomenda, impressao: r.encomenda.impresso ? 'enviada' : 'falta' };
-          mudou(r.encomenda);
-          mensagem(`A caixa de ${unidade(r.encomenda)} tinha sido gravada: código ${r.encomenda.codigo}.`, 'aviso');
-        }
-        pintar();
+        tinhaGravado({ op: o.id }, r.encomenda);
         continue;
       }
     } catch {
       /* sem rede: fica na lista para o porteiro resolver */
     }
+    const p = o.pedido,
+      foto = await fotoGuardada(o.id);
     semConfirmar.push({
       ...nova(),
       op: o.id,
-      pedido: o.pedido,
-      morador: moradorDe(o.pedido.p_morador_id) || { id: o.pedido.p_morador_id },
+      pedido: p,
+      morador: moradorDe(p.p_morador_id) || { id: p.p_morador_id },
+      transportadora: p.p_transportadora || '',
+      rastreio: p.p_rastreio || '',
+      peso: String(p.p_peso ?? '').replace('.', ','),
+      obs: p.p_obs || '',
+      foto,
+      mini: foto && URL.createObjectURL(foto),
+      confirmadaEm: o.criada,
       situacao: 'sem-resposta',
     });
     pintar();
   }
 }
+/** O servidor respondeu que a caixa duvidosa tinha entrado: mostra o código, manda a foto e oferece o cupom. */
+function tinhaGravado(c, e) {
+  encerrarOperacao(c, true);
+  semConfirmar = semConfirmar.filter((x) => x.op !== c.op);
+  if (e) {
+    ultima = { e, impressao: e.impresso ? 'enviada' : 'falta' };
+    mudou(e);
+    mensagem(`A caixa de ${unidade(e)} tinha sido gravada: código ${e.codigo}.`, 'aviso');
+  }
+  pintar();
+}
 async function resolver(c, botao) {
   botao.disabled = true;
   try {
-    concluir(c, await gravar('v2_registrar', c.pedido));
-    if (c.repetida || c.erro) {
-      semConfirmar = semConfirmar.filter((x) => x !== c);
-      caixa = c;
-      pintar();
-    }
+    concluir(c, await gravar('v2_registrar', { ...c.pedido, p_ha: haSegundos(c.confirmadaEm) }));
+    if (c.repetida || c.erro) assumir(c);
   } catch (e) {
     botao.disabled = false;
     mensagem(explicar(e), 'erro', { chave: 'resolver' });
   }
 }
-function largar(c) {
-  semConfirmar = semConfirmar.filter((x) => x !== c);
+/** A caixa guardada precisa de uma decisão: vem para a tela, a não ser que já haja outra em andamento. */
+function assumir(c) {
+  if (vazia(caixa)) {
+    semConfirmar = semConfirmar.filter((x) => x !== c);
+    caixa = c;
+  }
   pintar();
+}
+async function largar(c, botao) {
+  if (c.situacao === 'sem-resposta') {
+    botao.disabled = true; // antes de jogar fora, pergunta se ela chegou a ser gravada
+    try {
+      const r = await rpc('v2_consultar_operacao', { p_id: c.op });
+      if (r.situacao === 'gravada') return tinhaGravado(c, r.encomenda);
+    } catch (e) {
+      botao.disabled = false;
+      return mensagem(`${explicar(e)} Só dá para descartar depois de conferir se ela foi gravada.`, 'erro', {
+        chave: 'resolver',
+      });
+    }
+  }
+  semConfirmar = semConfirmar.filter((x) => x !== c);
   encerrarOperacao(c, false);
+  pintar();
 }
 addEventListener('online', () => {
-  if (caixa.situacao === 'sem-resposta') confirmar();
+  if (caixa.situacao === 'sem-resposta' && caixa.conta === usuario()) confirmar();
 });
 
 // ---------- tela ----------
@@ -509,14 +583,12 @@ function pintarLeitura(c) {
                 h('span', 'Tire outra foto ou busque o morador abaixo.'),
               ],
     ),
-    (!['salvando', 'sem-resposta'].includes(c.situacao) &&
-      h('button.link', { type: 'button', onclick: recomecar }, 'Outra foto')) ||
-      '',
+    (!presa(c) && h('button.link', { type: 'button', onclick: recomecar }, 'Outra foto')) || '',
   );
 }
 function pintarMorador(c) {
   const m = c.morador,
-    trava = c.situacao === 'salvando' || c.situacao === 'sem-resposta',
+    trava = presa(c),
     outro = m && c.por === 'porteiro' && c.achado?.certo && c.achado.certo.id !== m.id ? c.achado.certo : null;
   redesenhar(
     escolhido,
@@ -529,7 +601,11 @@ function pintarMorador(c) {
             h(
               'div',
               h('b', nomeDe(m)),
-              h('span', c.por === 'etiqueta' ? 'Igual à etiqueta. Confira.' : 'Escolhido por você'),
+              c.por !== 'etiqueta'
+                ? h('span', 'Escolhido por você')
+                : c.achado?.como === 'parecido'
+                  ? h('span.atencao', icone('alert-triangle'), 'Parecido com a etiqueta. Confira o nome.')
+                  : h('span', `${c.achado?.como === 'igual' ? 'Igual à' : 'Nome abreviado na'} etiqueta. Confira.`),
             ),
             !trava &&
               h(
@@ -553,7 +629,7 @@ function pintarMorador(c) {
               { dados: { id: outro.id } },
               icone('alert-triangle'),
               h('span', `A etiqueta parece ser de ${outro.nome}, ${unidade(outro)}.`),
-              h('button.link', { type: 'button', onclick: () => escolher(outro) }, 'Trocar'),
+              !trava && h('button.link', { type: 'button', onclick: () => escolher(outro) }, 'Trocar'),
             ),
         ]
       : []
@@ -632,11 +708,12 @@ function pintarAlerta(c) {
     ),
   );
 }
+let acertarCampos = () => {};
 function pintarDetalhes(c) {
   mostrar(detalhes, !vazia(c));
   if (detalhes.hidden) return;
   const resumo = [c.transportadora, c.rastreio, c.peso && c.peso + ' kg', c.obs].filter(Boolean).join(' · ');
-  const trava = c.situacao === 'salvando' || c.situacao === 'sem-resposta'; // o pedido já saiu: mudar agora não valeria
+  const trava = presa(c);
   if (!editando || trava)
     return redesenhar(
       detalhes,
@@ -658,7 +735,7 @@ function pintarDetalhes(c) {
           ),
       ),
     );
-  if (detalhes.dataset.op === c.op && detalhes.querySelector('.chips')) return; // já está aberto: não redesenha por cima do que está sendo digitado
+  if (detalhes.dataset.op === c.op && detalhes.querySelector('.chips')) return acertarCampos(); // já está aberto: não redesenha por cima do que está sendo digitado
   detalhes.dataset.op = c.op;
   const livre = h('input', {
     value: TRANSPORTADORAS.includes(c.transportadora) ? '' : c.transportadora,
@@ -672,7 +749,10 @@ function pintarDetalhes(c) {
   const chips = h('div.chips'),
     pintarChips = () => {
       const outra = c.outraTransp || (c.transportadora && !TRANSPORTADORAS.includes(c.transportadora));
-      chips.replaceChildren(
+      if (outra && livre !== document.activeElement && livre.value.trim() !== c.transportadora)
+        livre.value = c.transportadora;
+      redesenhar(
+        chips,
         ...TRANSPORTADORAS.map((t) =>
           h(
             'button.chip',
@@ -708,24 +788,32 @@ function pintarDetalhes(c) {
       mostrar(livre, !!outra);
     };
   pintarChips();
-  const campo = (rotulo, chave, extra = {}) =>
-    h(
-      'label',
-      rotulo,
-      h('input', {
-        value: c[chave],
-        autocomplete: 'off',
-        ...extra,
-        oninput: (e) => {
-          c[chave] = e.target.value.trim();
-          c.mexeu[chave] = true;
-          if (chave === 'rastreio') {
-            c.outraCaixa = false;
-            pintarAlerta(c);
-          }
-        },
-      }),
-    );
+  const campos = {},
+    campo = (rotulo, chave, extra = {}) =>
+      h(
+        'label',
+        rotulo,
+        (campos[chave] = h('input', {
+          value: c[chave],
+          autocomplete: 'off',
+          ...extra,
+          oninput: (e) => {
+            c[chave] = e.target.value.trim();
+            c.mexeu[chave] = true;
+            if (chave === 'rastreio') {
+              c.outraCaixa = false;
+              c.repetida = null;
+              pintarAlerta(c);
+            }
+          },
+        })),
+      );
+  acertarCampos = () => {
+    // a leitura terminou com o formulário aberto: preenche o que o porteiro não mexeu
+    pintarChips();
+    for (const [chave, i] of Object.entries(campos))
+      if (!c.mexeu[chave] && i !== document.activeElement && i.value !== c[chave]) i.value = c[chave];
+  };
   detalhes.replaceChildren(
     h('p.rotulo', 'Transportadora'),
     chips,
@@ -754,23 +842,32 @@ function pintarRestos() {
   mostrar(restos, vazia(caixa));
   redesenhar(
     restos,
-    semConfirmar.map((c) =>
-      h(
+    semConfirmar.map((c) => {
+      const respondeu = c.situacao === 'aberta', // o servidor respondeu e falta uma decisão
+        quem = unidade(moradorDe(c.pedido.p_morador_id) || c.morador);
+      return h(
         'div.alerta.forte',
         { dados: { op: c.op } },
-        icone('wifi-off'),
+        icone(respondeu ? 'alert-triangle' : 'wifi-off'),
         h(
           'div',
-          h('b', `${unidade(moradorDe(c.morador?.id) || c.morador)} sem confirmação`),
-          h('span', 'A internet caiu na hora de gravar. Tentar de novo não duplica a caixa.'),
+          h('b', respondeu ? `A caixa de ${quem} não foi gravada` : `${quem} sem confirmação`),
+          h(
+            'span',
+            respondeu
+              ? c.erro || 'Este rastreio já foi registrado.'
+              : 'A internet caiu na hora de gravar. Tentar de novo não duplica a caixa.',
+          ),
           h(
             'div.botoes',
-            h('button.acao.sec', { type: 'button', onclick: () => largar(c) }, 'Descartar'),
-            h('button.acao', { type: 'button', onclick: (e) => resolver(c, e.currentTarget) }, 'Tentar de novo'),
+            h('button.acao.sec', { type: 'button', onclick: (e) => largar(c, e.currentTarget) }, 'Descartar'),
+            respondeu
+              ? h('button.acao', { type: 'button', onclick: () => assumir(c) }, 'Resolver')
+              : h('button.acao', { type: 'button', onclick: (e) => resolver(c, e.currentTarget) }, 'Tentar de novo'),
           ),
         ),
-      ),
-    ),
+      );
+    }),
   );
 }
 function pintar() {
@@ -836,6 +933,10 @@ const tela = h(
   barra,
 );
 barra.append(escolhaCaixa);
+// as mensagens ficam acima da barra, que cresce quando tem aviso: nunca por cima dos botões
+new ResizeObserver(() => document.documentElement.style.setProperty('--barra', `${barra.offsetHeight}px`)).observe(
+  barra,
+);
 
 export default {
   tela,

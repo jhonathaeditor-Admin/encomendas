@@ -112,7 +112,9 @@ export function campoBusca({ rotulo, achar, item, escolher, vazio, limite = 30, 
       campo.setAttribute('aria-activedescendant', `${id}-${foco}`);
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (itens[foco]) pegar(itens[foco]);
+      // no PDA nenhum resultado aparece destacado: com mais de um, a tecla só fecha o teclado e mostra a lista
+      if (toque && itens.length > 1) campo.blur();
+      else if (itens[foco]) pegar(itens[foco]);
     } else if (e.key === 'Escape' && campo.value) {
       e.stopPropagation();
       api.limpar();

@@ -37,7 +37,14 @@ export async function montar(nome, { modelo = process.env.MODELO || 'depois' } =
     .sql(`create or replace function central.hora() returns int language sql stable as $$ select 10 $$; select 1`)
     .catch(() => {}); // os testes valem a qualquer hora do dia (sem a migração, a função não existe)
   /** Um aparelho novo, já dentro da Central. */
-  async function aparelho({ quem = 'portaria', perfil = PDA, rede = null, tela = 'inicio', cpu = 1 } = {}) {
+  async function aparelho({
+    quem = 'portaria',
+    perfil = PDA,
+    rede = null,
+    tela = 'inicio',
+    cpu = 1,
+    toqueDuplo = false,
+  } = {}) {
     const ctx = await nav.newContext({
       viewport: perfil.viewport,
       isMobile: perfil.isMobile,
@@ -51,6 +58,19 @@ export async function montar(nome, { modelo = process.env.MODELO || 'depois' } =
     });
     contextos.push(ctx);
     await instalarCamera(ctx);
+    // o robô toca mais rápido que uma pessoa; sem isto, dois botões tocados em seguida no mesmo lugar contariam como toque duplo
+    if (!toqueDuplo)
+      await ctx.addInitScript(() => {
+        const vistos = new WeakMap();
+        let n = 0;
+        Object.defineProperty(Event.prototype, 'timeStamp', {
+          configurable: true,
+          get() {
+            if (!vistos.has(this)) vistos.set(this, performance.now() + ++n * 1000);
+            return vistos.get(this);
+          },
+        });
+      });
     const p = await novaPagina(nav, { contexto: ctx, rede, aparelho: { ...perfil, cpu } });
     p.setDefaultTimeout(9000);
     p.recados = [];

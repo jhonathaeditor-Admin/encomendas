@@ -2,7 +2,7 @@
 import { h, icone, mostrar, mensagem, perguntar, plural, android, redesenhar } from './tela.js';
 import { estado, ouvir, atualizar } from './estado.js';
 import { temSessao, entrar, sair, quandoPerderSessao, explicar } from './servidor.js';
-import { ligarFila, ouvirFotos, fotosNaFila, fotosAtrasadas } from './fotos.js';
+import { ligarFila, ouvirFotos, fotosNaFila, fotosAtrasadas, fotosSoNaMemoria, operacoesGuardadas } from './fotos.js';
 import { quandoTrocar, rota, ir } from './rotas.js';
 import { acordarEnvio, andamento } from './avisar.js';
 import { aquecer } from './camera.js';
@@ -34,10 +34,10 @@ async function abrirTela() {
       t = PRONTAS[nome] = (await DEPOIS[nome]()).default;
     } catch {
       if (n === vez)
-        mensagem('Não consegui abrir esta tela. Verifique a internet.', 'erro', {
+        mensagem('Não consegui abrir esta tela. Verifique a internet e recarregue a página.', 'erro', {
           chave: 'tela',
-          rotulo: 'Tentar de novo',
-          acao: abrirTela,
+          rotulo: 'Recarregar',
+          acao: recarregarTudo,
         });
       return;
     }
@@ -48,10 +48,9 @@ async function abrirTela() {
     return;
   }
   atual?.fechar();
-  if (atual) atual.tela.hidden = true;
   atual = t;
   if (!t.tela.isConnected) principal.append(t.tela);
-  t.tela.hidden = false;
+  for (const s of principal.children) s.hidden = s !== t.tela; // inclusive o Início, que já vem à vista no index.html
   scrollTo(0, 0);
   document.body.dataset.tela = nome;
   document.title = `${t.titulo} · Central de Encomendas`;
@@ -62,9 +61,20 @@ async function abrirTela() {
   }
   t.abrir(dados);
 }
+/** Publicaram uma atualização com a página aberta: busca todos os arquivos de novo, para não misturar versões, e recarrega. */
+async function recarregarTudo() {
+  const nomes = [...Object.keys(DEPOIS).filter((n) => n !== 'mais'), 'importar', 'imagens-worker', 'planilha-worker'],
+    arquivos = [...document.querySelectorAll('link[rel=modulepreload], link[rel=stylesheet]')].map((l) => l.href);
+  await Promise.all(
+    [location.pathname, ...arquivos, ...nomes.map((n) => new URL(n + '.js', import.meta.url).href)].map((u) =>
+      fetch(u, { cache: 'reload' }).catch(() => {}),
+    ),
+  );
+  location.reload();
+}
 quandoTrocar(abrirTela);
 addEventListener('popstate', () => {
-  if (!document.querySelector('dialog[open]') && atual !== PRONTAS[rota().nome]) abrirTela();
+  if (!document.querySelector('.janela[open]') && atual !== PRONTAS[rota().nome]) abrirTela();
 });
 document.addEventListener('click', (e) => {
   const a = e.target.closest('a[href^="#"]');
@@ -104,12 +114,19 @@ function telaMais() {
 // ---------- conexão ----------
 const faixa = $('#conexao'),
   fotos = $('#fotos-na-fila');
+const semAcesso = (e) => e && ['versao', 'acesso'].includes(e.tipo); // não é a internet: tentar de novo sozinho não resolve
 function pintarConexao() {
   const f = estado.falha;
-  $('#situacao').textContent = f ? 'Sem conexão' : estado.pronto ? 'Conectado' : 'Conectando…';
+  $('#situacao').textContent = semAcesso(f)
+    ? 'Sem acesso'
+    : f
+      ? 'Sem conexão'
+      : estado.pronto
+        ? 'Conectado'
+        : 'Conectando…';
   document.body.classList.toggle('sem-conexao', !!f);
   $('#papel').textContent = estado.pronto ? (estado.papel === 'gestao' ? 'Gestão' : 'Portaria') : '';
-  mostrar(faixa, !!f && f.tipo !== 'sessao');
+  mostrar(faixa, !!f && f.tipo !== 'sessao' && !semAcesso(f));
   if (f)
     redesenhar(
       faixa,
@@ -126,13 +143,14 @@ async function carregar() {
   await atualizar().catch(() => {});
   const e = estado.falha;
   if (!e) {
+    if ($('nav').hidden) return location.reload(); // o acesso voltou
     falhas = 0;
-    $('#entrada').hidden = true;
+    fecharEntrada();
     acordarEnvio().catch(() => {});
     return agendar();
   }
   if (e.tipo === 'sessao') return;
-  if (!estado.pronto && ['versao', 'acesso'].includes(e.tipo)) return impedido(e);
+  if (semAcesso(e)) return impedido(e);
   relogio = setTimeout(carregar, Math.min(30_000, 2000 * 2 ** Math.min(4, falhas++)));
 }
 const agendar = () => {
@@ -140,6 +158,8 @@ const agendar = () => {
   relogio = setTimeout(() => (document.hidden ? agendar() : carregar()), andamento() ? 10_000 : 60_000);
 }; // com avisos saindo, acompanha mais de perto
 function impedido(e) {
+  atual?.fechar();
+  $('nav').hidden = true; // nada funciona até recarregar
   principal.replaceChildren(
     h(
       'div.cartao.centro',
@@ -189,11 +209,19 @@ const entrada = $('#entrada'),
   aviso = $('#entrada-aviso');
 function pedirEntrada(texto = '') {
   aviso.textContent = texto;
-  if (entrada.hidden) {
-    entrada.hidden = false;
-    $('#email').focus();
-  }
+  if (!entrada.hidden) return;
+  entrada.hidden = false;
+  entrada.showModal(); // por cima de qualquer janela aberta, que continua embaixo com o que foi digitado
+  $('#email').focus();
 }
+function fecharEntrada() {
+  entrada.hidden = true;
+  if (entrada.open) entrada.close();
+}
+entrada.addEventListener('cancel', (e) => e.preventDefault());
+entrada.addEventListener('close', () => {
+  if (!entrada.hidden) entrada.showModal(); // Esc ou Voltar não dispensam a entrada
+});
 quandoPerderSessao(() => pedirEntrada('Sua sessão terminou. Entre de novo: o que você estava fazendo continua aqui.'));
 formulario.addEventListener('submit', async (ev) => {
   ev.preventDefault();
@@ -210,7 +238,7 @@ formulario.addEventListener('submit', async (ev) => {
     await entrar(email, senha);
     $('#senha').value = '';
     aviso.textContent = '';
-    entrada.hidden = true;
+    fecharEntrada();
     estado.falha = null;
     dispatchEvent(new Event('online')); /* retoma na hora o que ficou esperando */
   } catch (e) {
@@ -222,15 +250,34 @@ formulario.addEventListener('submit', async (ev) => {
 });
 async function tentarSair() {
   const n = fotosNaFila(),
-    texto = n
-      ? `Ainda ${n === 1 ? 'há 1 foto' : `há ${n} fotos`} sem enviar. ${n === 1 ? 'Ela fica guardada' : 'Elas ficam guardadas'} neste aparelho e ${n === 1 ? 'sobe' : 'sobem'} quando alguém entrar de novo.`
-      : 'Será preciso digitar e-mail e senha para voltar.';
-  if (await perguntar('Sair deste aparelho?', texto, 'Sair')) {
+    perdidas = fotosSoNaMemoria(),
+    duvidosas = (await operacoesGuardadas()).length,
+    textos = [
+      duvidosas > 0 &&
+        `${duvidosas === 1 ? 'Há 1 registro' : `Há ${duvidosas} registros`} sem confirmação do servidor. Espere a internet voltar antes de sair; se sair agora, só esta mesma conta consegue terminar.`,
+      perdidas > 0 &&
+        `${perdidas === 1 ? '1 foto não coube' : `${perdidas} fotos não couberam`} na memória do aparelho e ${perdidas === 1 ? 'será perdida' : 'serão perdidas'} se você sair agora.`,
+      n > perdidas &&
+        `Ainda ${n - perdidas === 1 ? 'há 1 foto' : `há ${n - perdidas} fotos`} sem enviar. ${n - perdidas === 1 ? 'Ela fica guardada' : 'Elas ficam guardadas'} neste aparelho e ${n - perdidas === 1 ? 'sobe' : 'sobem'} quando alguém entrar de novo.`,
+    ].filter(Boolean);
+  if (
+    await perguntar(
+      'Sair deste aparelho?',
+      textos.join(' ') || 'Será preciso digitar e-mail e senha para voltar.',
+      'Sair',
+    )
+  ) {
     await sair();
     location.replace(location.pathname);
   }
 }
 $('#sair').addEventListener('click', tentarSair);
+
+/** Com a tela parada, traz as outras telas: elas abrem na hora e são sempre da mesma versão desta página. */
+async function carregarTelas() {
+  for (const n of ['encomendas', 'moradores', 'avisos', 'relatorios']) await DEPOIS[n]();
+  await import('./importar.js');
+}
 
 // ---------- começo ----------
 let comecou = false;
@@ -243,7 +290,7 @@ ouvir(() => {
   const folga = window.requestIdleCallback || ((f) => setTimeout(f, 800));
   folga(() => {
     aquecer();
-    import('./encomendas.js').catch(() => {});
+    carregarTelas().catch(() => {});
   });
 });
 abrirTela();

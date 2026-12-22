@@ -2,6 +2,7 @@
 
 const PARTICULAS = new Set(['de', 'da', 'do', 'das', 'dos', 'e', 'di', 'del']);
 const DIZ_BLOCO = new Set(['bl', 'blc', 'bloco', 'torre', 'tr', 'edificio', 'edif', 'ed', 'predio']);
+const TRATAMENTO = new Set(['sr', 'sra', 'dr', 'dra', 'dona', 'ac', 'aos', 'cuidados']);
 const DIZ_APTO = new Set(['ap', 'apt', 'apto', 'aptos', 'apartamento', 'apart', 'unidade', 'un', 'casa']);
 
 export const simples = (t) =>
@@ -52,11 +53,14 @@ function distancia(a, b, max) {
   return ant[b.length];
 }
 
+const semVogal = (t) => t.replace(/[aeo]$/, ''),
+  soMudaVogal = (x, y) => semVogal(x) === semVogal(y) || x === semVogal(y) || y === semVogal(x);
 /** Quanto uma palavra da etiqueta bate com uma do cadastro: 1 igual, 0.9 um erro de leitura, 0.4 inicial ou abreviação, 0.2 só começa igual, 0 diferente. */
-function parecida(lida, certa) {
+function parecida(lida, certa, primeiroNome) {
   if (lida === certa) return 1;
   const menor = Math.min(lida.length, certa.length);
   if (menor >= 5 && lida.slice(0, -1) === certa.slice(0, -1) && /^[ao]{2}$/.test(lida.at(-1) + certa.at(-1))) return 0; // Mario não é Maria
+  if (primeiroNome && menor >= 5 && soMudaVogal(lida, certa)) return 0; // nem Gabriel é Gabriela
   if (menor >= 5 && distancia(lida, certa, 1) <= 1) return 0.9;
   if (menor >= 9 && distancia(lida, certa, 2) <= 2) return 0.9;
   if (certa.startsWith(lida)) return lida.length <= 2 ? 0.4 : 0.2; // "J." pode ser João; "José" não é abreviação de "Josefa"
@@ -68,29 +72,32 @@ function compararNome(lidas, m) {
   let pontos = 0,
     fortes = 0,
     sobraLida = 0,
+    trocadas = 0,
     primeiro = 0;
   for (const p of lidas) {
     let melhor = 0,
       onde = -1;
     livres.forEach((c, i) => {
-      const v = parecida(p, c);
+      const v = parecida(p, c, c === m.nomes[0]);
       if (v > melhor) {
         melhor = v;
         onde = i;
       }
     });
     if (onde < 0) {
+      if (p === lidas[0]) sobraLida += 9; // "Ana Maria Souza" não é "Maria Souza"
       sobraLida++;
       continue;
     }
     if (livres[onde] === m.nomes[0]) primeiro = melhor;
+    if (melhor === 0.9 || melhor === 0.2) trocadas++;
     pontos += melhor;
     if (melhor >= 0.9) fortes++;
     livres.splice(onde, 1);
   }
   // nome inteiro, ou inicial/abreviação do primeiro nome junto de um sobrenome igual
   const primeiroOk = primeiro >= 0.9 || (primeiro >= 0.4 && fortes >= 1);
-  const contradiz = sobraLida > 0 && livres.length > 0; // "José Roberto" não é "José Carlos"
+  const contradiz = sobraLida > 0 && (livres.length > 0 || sobraLida > 9); // "José Roberto" não é "José Carlos"
   return {
     pontos,
     fortes,
@@ -99,6 +106,8 @@ function compararNome(lidas, m) {
       !contradiz &&
       (fortes >= 2 || (fortes >= 1 && (lidas.length === 1 || m.nomes.length === 1 || primeiro < 0.9))),
     lembra: fortes >= 2 || (primeiro >= 0.9 && lidas.length === 1),
+    // o que dizer ao porteiro: o nome é o mesmo, a etiqueta traz só parte dele, ou alguma coisa difere
+    como: trocadas || sobraLida ? 'parecido' : livres.length || fortes < lidas.length ? 'abreviado' : 'igual',
   };
 }
 
@@ -160,12 +169,12 @@ export function unidadeDe(textoApto, textoBloco, moradores) {
 
 /**
  * Da leitura da etiqueta para o morador.
- * certo = nome, apartamento e bloco batem com um único cadastro (o porteiro ainda confirma);
+ * certo = nome, apartamento e bloco batem com um único cadastro (o porteiro ainda confirma); como = 'igual', 'abreviado' ou 'parecido';
  * lista = sugestões em ordem, primeiro quem mora na unidade da etiqueta.
  */
 export function identificar(lido, moradores) {
   const { a, b } = unidadeDe(lido.apartamento, lido.bloco, moradores),
-    L = palavrasDe(lido.nome),
+    L = palavrasDe(lido.nome).filter((p, i, v) => !TRATAMENTO.has(p) || v.length === 1),
     na = (m) => a && m.a === a && (!b || m.b === b);
   const v = moradores.map((m) => ({
     m,
@@ -175,7 +184,7 @@ export function identificar(lido, moradores) {
   const casa = v.filter((x) => x.na),
     batem = casa.filter((x) => x.bate).sort((x, y) => y.pontos - x.pontos);
   const certo =
-    a && b && batem.length && (batem.length === 1 || batem[0].pontos - batem[1].pontos >= 0.9) ? batem[0].m : null;
+    a && b && batem.length && (batem.length === 1 || batem[0].pontos - batem[1].pontos >= 0.9) ? batem[0] : null;
   const fora = v
     .filter((x) => !x.na && x.lembra)
     .sort((x, y) => (y.m.a === a) - (x.m.a === a) || y.pontos - x.pontos || porUnidade(x.m, y.m));
@@ -184,7 +193,8 @@ export function identificar(lido, moradores) {
     vagas = nomeNaUnidade ? 6 - Math.min(casa.length, 5) : casa.length ? 3 : 6;
   return {
     unidade: a ? { a, b } : null,
-    certo,
+    certo: certo?.m || null,
+    como: certo?.como,
     lista: [...casa.slice(0, 8), ...fora.slice(0, vagas)].map((x) => x.m),
     nomeNaUnidade,
     temNome: L.length > 0,
@@ -255,6 +265,16 @@ export function buscarEncomendas(texto, encomendas) {
     .map(([, e]) => e); // empate mantém a ordem da lista (mais recente primeiro)
   if (achadas.length || cod.length < 5 || !/\d/.test(cod)) return achadas;
   return encomendas.filter((e) => rastreioLimpo(e.rastreio).includes(cod));
+}
+
+/** A mesma busca escrita do jeito que o banco entende: "20802", "208 bl2" e "ap 0208/2" viram "208 2". */
+export function paraHistorico(texto, moradores) {
+  if (/^\s*enc\s*:/i.test(texto)) return codigoDoCupom(texto) || '';
+  const q = entender(texto),
+    [n] = q.nums,
+    u = q.nums.length === 1 && !q.bloco && /^\d{4,6}$/.test(n) ? unidadeDe(n, '', moradores) : {},
+    nums = u.a && u.b ? [u.a, u.b] : q.nums.map(semZeros);
+  return [...nums, q.bloco, ...q.nomes].filter(Boolean).join(' ');
 }
 
 /** Aceita o conteúdo do QR do cupom, com ou sem "ENC:", ou o código digitado. */

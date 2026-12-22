@@ -38,6 +38,56 @@ test('recarregar mantém a pessoa dentro e na mesma tela', async () => {
   await p.reload();
   await T.pronta(p);
   assert.equal(await p.evaluate(() => document.body.dataset.tela), 'moradores');
+  assert.equal(await p.locator('#tela-inicio').isVisible(), false, 'o Início ficou aparecendo por cima');
+});
+test('aberta por um atalho: "Início" leva ao Início mesmo depois de abrir outra tela por cima', async () => {
+  const x = await T.aparelho();
+  await x.goto('about:blank');
+  await x.goto(V2 + '#encomendas');
+  await T.pronta(x);
+  await x.locator('#tela-encomendas .item').first().getByRole('button', { name: 'Dar baixa' }).click();
+  await T.ate(() => x.evaluate(() => document.body.dataset.tela === 'baixa'));
+  await x.locator('nav a', { hasText: 'Início' }).click();
+  await T.ate(() => x.evaluate(() => document.body.dataset.tela === 'inicio'));
+  await x.context().close();
+});
+test('atualização publicada com a página aberta: as outras telas continuam abrindo', async () => {
+  const x = await T.aparelho({ quem: 'gestao', perfil: PC });
+  await T.ate(() =>
+    x.evaluate(() => performance.getEntriesByType('resource').some((r) => /importar\.js$/.test(r.name))),
+  );
+  await x.waitForTimeout(200);
+  sim.cfg.falhas = [{ rota: 'GET .*/v2/.*\\.js', modo: 'erro', status: 404 }];
+  for (const [t, titulo] of [
+    ['moradores', 'Moradores'],
+    ['avisos', 'Avisos'],
+    ['relatorios', 'Relatórios'],
+  ]) {
+    await T.ir(x, t);
+    await x.locator(`#tela-${t} h2`, { hasText: titulo }).waitFor();
+  }
+  sim.cfg.falhas = [];
+  await x.context().close();
+});
+test('sessão termina com uma janela aberta: a entrada fica por cima e o que foi digitado continua lá', async () => {
+  const x = await T.aparelho({ quem: 'gestao', perfil: PC, tela: 'moradores' });
+  await x.getByRole('button', { name: 'Cadastrar morador' }).click();
+  await x.getByLabel('Nome', { exact: true }).fill('Digitado Antes');
+  await x.evaluate(() => {
+    const k = Object.keys(localStorage).find((y) => y.endsWith('-auth-token'));
+    localStorage.setItem(
+      k,
+      JSON.stringify({ ...JSON.parse(localStorage.getItem(k)), refresh_token: 'x', expires_at: 1 }),
+    );
+    dispatchEvent(new Event('online'));
+  });
+  await x.locator('#entrada').waitFor();
+  await x.keyboard.press('Escape');
+  await x.keyboard.press('Escape');
+  await x.locator('#email').click();
+  await T.entrar(x, 'gestao');
+  assert.equal(await x.getByLabel('Nome', { exact: true }).inputValue(), 'Digitado Antes');
+  await x.context().close();
 });
 test('Voltar do Android: fecha a janela aberta, depois volta ao Início', async () => {
   await T.ir(p, 'inicio');
@@ -67,6 +117,24 @@ test('endereço com sessão de outra pessoa não troca a conta', async () => {
     quem,
   );
 });
+test('entrou outra conta no mesmo aparelho: a tela passa a ser a dela, mesmo sem nada ter mudado no banco', async () => {
+  const x = await T.aparelho({ quem: 'gestao', perfil: PC, tela: 'encomendas' });
+  await x.getByRole('button', { name: 'Excluir' }).first().waitFor();
+  await sim.controle('encerrar-sessoes', {});
+  await x.evaluate(() => {
+    const k = Object.keys(localStorage).find((y) => y.endsWith('-auth-token')),
+      s = JSON.parse(localStorage.getItem(k));
+    s.expires_at = Math.floor(Date.now() / 1000) - 60;
+    localStorage.setItem(k, JSON.stringify(s));
+    dispatchEvent(new Event('online'));
+  });
+  await x.locator('#entrada').waitFor();
+  await T.entrar(x, 'portaria');
+  await x.locator('#papel', { hasText: 'Portaria' }).waitFor();
+  await T.ate(async () => (await x.getByRole('button', { name: 'Excluir' }).count()) === 0);
+  await x.context().close();
+  await T.entrar(p, 'portaria').catch(() => {}); // a sessão deste aparelho também foi encerrada
+});
 test('conta sem perfil: não vê nada e recebe explicação', async () => {
   const [u] = await sim.sql(`select id, papel from perfis where papel='gestao' limit 1`);
   await sim.sql(`delete from perfis where id='${u.id}'; select 1`);
@@ -76,6 +144,8 @@ test('conta sem perfil: não vê nada e recebe explicação', async () => {
   await x.press('#senha', 'Enter');
   await x.getByRole('button', { name: 'Entrar com outra conta' }).waitFor();
   assert.doesNotMatch(await x.locator('main').innerText(), /\d{3,}|permission|42501/i);
+  assert.equal(await x.locator('#situacao').innerText(), 'Sem acesso');
+  assert.equal(await x.locator('#conexao').isVisible(), false, 'diz que é a internet');
   await sim.sql(`insert into perfis(id, papel) values ('${u.id}', 'gestao'); select 1`);
 });
 test('Portaria não alcança pela internet o que é da Gestão, mesmo sem usar a tela', async () => {

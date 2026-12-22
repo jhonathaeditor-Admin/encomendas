@@ -1,7 +1,15 @@
 // node testes/unidade/achar.mjs — nomes e unidades fictícios
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { preparar, identificar, buscarMoradores, buscarEncomendas, unidadeDe, codigoDoCupom } from '../../v2/achar.js';
+import {
+  preparar,
+  identificar,
+  buscarMoradores,
+  buscarEncomendas,
+  unidadeDe,
+  codigoDoCupom,
+  paraHistorico,
+} from '../../v2/achar.js';
 const M = [
   ['Maria Aparecida Lima Souza', '104', '02'],
   ['Mario Souza', '104', '02'],
@@ -33,6 +41,30 @@ test('nome + apto + bloco com um só cadastro: pré-seleciona', () => {
   assert.equal(certo('JOSE CARLOS SILVA JUNIOR', '104', '01'), 'José Carlos Silva Junior');
   assert.equal(certo('CARLOS EDUARDO NOGUEIRA', '505', '2'), 'Carlos Eduardo Nogueira');
   assert.equal(certo('JOAO BATISTA DOS SANTOS FILHO', '201', '4'), 'João Batista dos Santos');
+});
+test('diz ao porteiro o quanto o nome bate', () => {
+  const como = (n, a, b) => identificar({ nome: n, apartamento: a, bloco: b }, M).como;
+  assert.equal(como('Joao Batista dos Santos', '201', '4'), 'igual');
+  assert.equal(como('SRA. LETICIA DAVILA', '301', '1'), 'igual');
+  assert.equal(como('MARIA A L SOUZA', '104', '2'), 'abreviado');
+  assert.equal(como('MARIA SOUZA', '104', '2'), 'abreviado');
+  assert.equal(como('LETICA DAVILA', '301', '1'), 'parecido');
+  assert.equal(como('JOAO BATISTA DOS SANTOS FILHO', '201', '4'), 'parecido');
+});
+test('primeiro nome que só muda ou ganha a vogal final é de outra pessoa', () => {
+  const um = (cadastro, lido) =>
+    identificar({ nome: lido, apartamento: '700', bloco: '1' }, [
+      preparar({ id: 'x', nome: cadastro, apartamento: '700', bloco: '01' }),
+    ]).certo?.nome ?? null;
+  for (const [cadastro, lido] of [
+    ['Gabriela Souza Modelo', 'GABRIEL SOUZA MODELO'],
+    ['Daniela Prado', 'DANIEL PRADO'],
+    ['Andréa Lima', 'ANDRE LIMA'],
+    ['Cristiane Rocha', 'CRISTIANO ROCHA'],
+    ['Maria Souza', 'ANA MARIA SOUZA'],
+  ])
+    assert.equal(um(cadastro, lido), null, `${lido} virou ${cadastro}`);
+  assert.equal(um('Letícia Nogueira', 'LETICIA NOGUEIR'), 'Letícia Nogueira'); // sobrenome cortado pela transportadora
 });
 test('na dúvida não escolhe', () => {
   for (const [n, a, b] of [
@@ -96,6 +128,23 @@ test('busca com poucas teclas', () => {
   assert.deepEqual(b('bloco 3').length, 2);
   assert.deepEqual(b('   '), []);
   assert.deepEqual(b('201 9'), []);
+});
+test('a busca do histórico entende o que a das pendentes entende', () => {
+  for (const [t, r] of [
+    ['20104', '201 4'],
+    ['2014', '201 4'],
+    ['201 bl4', '201 4'],
+    ['ap201', '201'],
+    ['apto 0201 / 04', '201 4'],
+    ['torre 4 201', '201 4'],
+    ['maria 104', '104 maria'],
+    ['joão batista dos santos', 'joao batista santos'],
+    ['ENC:K7PX', 'K7PX'],
+    ['k7px', 'k7px'],
+    ['BR123456789', 'br123456789'],
+    ['bloco 2', '2'],
+  ])
+    assert.equal(paraHistorico(t, M), r, t);
 });
 test('nome completo, com "da" e "dos", como está na etiqueta', () => {
   const b = (t) => buscarMoradores(t, M).map((m) => m.nome);

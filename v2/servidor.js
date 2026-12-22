@@ -4,6 +4,7 @@ import { PROJETO, CHAVE } from './config.js';
 
 const GUARDA = `sb-${new URL(PROJETO).hostname.split('.')[0]}-auth-token`; // a mesma gaveta da página atual: quem já entrou continua dentro
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+const SEM_RESPOSTA = 'O servidor não respondeu. Verifique a internet.';
 
 /** tipo: rede (sem resposta: a gravação pode ou não ter acontecido), servidor (ocupado), sessao, acesso, versao, recusado */
 export class Falha extends Error {
@@ -23,10 +24,7 @@ async function pedir(url, opcoes, prazo) {
     const r = await fetch(url, { cache: 'no-store', ...opcoes, signal: c.signal });
     return { status: r.status, corpo: opcoes.binario && r.ok ? await r.blob() : await r.text() };
   } catch {
-    throw new Falha(
-      'rede',
-      navigator.onLine === false ? 'Sem internet.' : 'O servidor não respondeu. Verifique a internet.',
-    );
+    throw new Falha('rede', navigator.onLine === false ? 'Sem internet.' : SEM_RESPOSTA);
   } finally {
     clearTimeout(t);
   }
@@ -35,10 +33,19 @@ async function pedir(url, opcoes, prazo) {
 // ---------- sessão ----------
 // A biblioteca do Supabase só é baixada quando faz falta (entrar, renovar, sair); ela continua sendo a única a gravar a sessão.
 let cliente;
+/** Rede da biblioteca de login com prazo: sem isto, um pedido de renovação sem resposta seguraria todas as gravações. */
+const comPrazo = (u, o) => {
+  const c = new AbortController(),
+    t = setTimeout(() => c.abort(), 10_000);
+  return fetch(u, { ...o, signal: c.signal }).finally(() => clearTimeout(t));
+};
 const auth = async () =>
   (cliente ??= import('./libs/supabase.js')
     .then(({ createClient }) =>
-      createClient(PROJETO, CHAVE, { auth: { autoRefreshToken: false, detectSessionInUrl: false } }),
+      createClient(PROJETO, CHAVE, {
+        auth: { autoRefreshToken: false, detectSessionInUrl: false },
+        global: { fetch: comPrazo },
+      }),
     )
     .catch(() => {
       cliente = null;
@@ -60,7 +67,7 @@ function renovar() {
     const { data, error } = await (await auth()).refreshSession();
     if (data?.session) return data.session.access_token;
     if (error && (error.name === 'AuthRetryableFetchError' || !error.status || error.status >= 500))
-      throw new Falha('rede', 'O servidor não respondeu. Verifique a internet.');
+      throw new Falha('rede', SEM_RESPOSTA);
     throw new Falha('sessao', 'Sua sessão terminou. Entre de novo para continuar.');
   })().finally(() => {
     renovando = null;
@@ -69,7 +76,13 @@ function renovar() {
 async function chave() {
   const s = guardada();
   if (!s?.refresh_token) throw new Falha('sessao', 'Entre para continuar.');
-  return s.expires_at * 1000 - Date.now() > 60_000 ? s.access_token : renovar();
+  if (s.expires_at * 1000 - Date.now() > 60_000) return s.access_token;
+  return Promise.race([
+    renovar(),
+    dormir(8000).then(() => {
+      throw new Falha('rede', SEM_RESPOSTA);
+    }),
+  ]);
 }
 /** Renova com folga, em segundo plano, para nenhuma gravação ter que esperar por isso. */
 export function manterSessao() {
@@ -89,7 +102,7 @@ export async function entrar(email, senha) {
 /** Sai só deste aparelho; funciona sem internet. */
 export async function sair() {
   try {
-    await (await auth()).signOut({ scope: 'local' });
+    await Promise.race([auth().then((a) => a.signOut({ scope: 'local' })), dormir(3000)]);
   } catch {
     /* sem rede: a sessão sai do aparelho do mesmo jeito */
   }
@@ -100,12 +113,13 @@ let aoPerderSessao = () => {};
 export const quandoPerderSessao = (fn) => {
   aoPerderSessao = fn;
 };
-async function comSessao(url, opcoes, prazo) {
+async function comSessao(url, opcoes, prazo, ehFuncao = false) {
   const vai = async (t) =>
     pedir(url, { ...opcoes, headers: { apikey: CHAVE, authorization: `Bearer ${t}`, ...opcoes.headers } }, prazo);
   try {
     let r = await vai(await chave());
     if (r.status === 401) r = await vai(await renovar());
+    if (r.status === 401 && ehFuncao) throw new Falha('versao', 'O servidor não aceitou o pedido.'); // a sessão acabou de ser renovada: quem recusa é a função
     if (r.status === 401) throw new Falha('sessao', 'Sua sessão terminou. Entre de novo para continuar.');
     return r;
   } catch (e) {
@@ -179,7 +193,7 @@ export async function baixarFoto(guardado) {
   if (!caminho) throw new Falha('recusado', 'Não encontrei esta foto.');
   const r = await comSessao(
     `${PROJETO}/storage/v1/object/authenticated/comprovantes/${caminho.split('/').map(encodeURIComponent).join('/')}`,
-    { method: 'GET', binario: true, cache: 'default' },
+    { method: 'GET', binario: true }, // sem cache: a foto não fica no disco de um aparelho compartilhado
     30_000,
   );
   if (r.status >= 300) throw new Falha('recusado', 'Não encontrei esta foto.');
@@ -192,6 +206,7 @@ export async function funcao(nome, corpo, prazo = 15_000) {
       `${PROJETO}/functions/v1/${nome}`,
       { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(corpo) },
       prazo,
+      true,
     ),
     d = lerJson(r.corpo);
   if (r.status === 404) throw new Falha('versao', 'Esta função ainda não foi ligada no servidor.');

@@ -12,6 +12,10 @@ export const andamento = () => {
   return (a.na_fila || 0) + (a.enviando || 0);
 };
 
+/** Há avisos na fila, mas ninguém envia há mais de um minuto. */
+const parado = () =>
+  andamento() > 0 && !estado.avisos.trabalhando && Date.parse(estado.avisos.proximo_em) < agora() - 60_000;
+
 const RITMO = 'central-v2-ritmo';
 export const RITMO_PADRAO = { minimo: 8, maximo: 20, a_cada: 10, pausa: 90 };
 export function ritmo() {
@@ -66,7 +70,8 @@ export async function avisar(tipo = 'chegada', id = null, foraDeHora = false) {
         { nao: 'Deixar para depois' },
       )) && avisar(tipo, id, true)
     );
-  if (!v.postos) {
+  // nenhum posto com a fila andando: a resposta do primeiro pedido se perdeu e esta é a repetição, que deu certo
+  if (!v.postos && ((id && v.sem_telefone) || !andamento())) {
     mensagem(
       v.sem_telefone ? 'Este morador está sem telefone no cadastro.' : 'Não há ninguém para avisar agora.',
       'aviso',
@@ -106,6 +111,19 @@ export async function pararAvisos() {
   }
 }
 
+async function continuarAvisos(ev) {
+  const b = ev.currentTarget;
+  b.disabled = true;
+  try {
+    await acordarEnvio(true);
+    await atualizar({ tudo: true });
+  } catch (e) {
+    mensagem(explicar(e), 'erro', { chave: 'avisos' });
+  } finally {
+    b.disabled = false;
+  }
+}
+
 /** O cartão que aparece no Início e em Avisos. */
 export function cartaoAvisos() {
   const caixa = h('div.avisar', { role: 'status' });
@@ -114,7 +132,25 @@ export function cartaoAvisos() {
     if (ocupado) return;
     const n = paraAvisar().length,
       f = andamento();
-    if (f)
+    if (f && parado())
+      redesenhar(
+        caixa,
+        h(
+          'div.enviando.parado',
+          icone('alert-triangle'),
+          h(
+            'div',
+            h('b', `O envio parou: ${f === 1 ? 'falta 1 aviso' : `faltam ${f} avisos`}`),
+            h('span', 'Se parar de novo, toque em Parar e avise cada morador em Encomendas.'),
+            h(
+              'div.botoes',
+              h('button.acao.sec', { type: 'button', onclick: pararAvisos }, 'Parar'),
+              h('button.acao', { type: 'button', onclick: continuarAvisos }, 'Continuar'),
+            ),
+          ),
+        ),
+      );
+    else if (f)
       redesenhar(
         caixa,
         h(

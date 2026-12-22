@@ -57,12 +57,21 @@ test('três cupons seguidos sem fechar a câmera, cada um uma vez', async () => 
     3,
   );
 });
+test('o cupom que acabou de sair passa de novo na câmera: só um recado, sem alarme', async () => {
+  await mostrar(F[1]);
+  await p.locator('.dica', { hasText: 'Esta baixa acabou de ser registrada' }).waitFor();
+  assert.equal(await p.locator('.ja-retirada').count(), 0);
+});
 test('cupom que já saiu: mostra quem e quando, e não grava nada', async () => {
-  await mostrar(F[0]);
+  const [velha] = await sim.sql(
+      `select e.id, e.retirada_por quem from encomendas e join moradores m on m.id=e.morador_id where e.status='retirada' and e.retirada_por<>'Não informado' and e.retirada_em < now() - interval '1 day' and not exists (select 1 from encomendas x where x.codigo_retirada=e.codigo_retirada and x.id<>e.id) order by e.retirada_em desc limit 1`,
+    ),
+    [f] = await T.fotosDosCupons([velha.id]);
+  await mostrar(f);
   await p.locator('.ja-retirada').waitFor();
   const t = await p.locator('.ja-retirada').innerText();
   assert.match(t, /JÁ FOI RETIRADA/);
-  assert.match(t, /Retirada em .+ pelo próprio morador/);
+  assert.match(t, new RegExp(`Retirada em .+ por ${velha.quem}`));
   assert.equal(await eu().count(), 0);
   await p.getByRole('button', { name: 'Fechar' }).click();
 });
@@ -150,11 +159,31 @@ test('desfazer: volta para as pendentes e o histórico guarda as duas ações', 
   await recente().getByRole('button', { name: 'Desfazer' }).click();
   await p.getByRole('button', { name: 'Desfazer baixa' }).click();
   await T.ate(async () => (await ver(E[9].id)).status === 'notificada');
-  assert.match(await recente().innerText(), /Baixa desfeita/);
+  await p.locator('#tela-baixa .recente', { hasText: 'Baixa desfeita' }).first().waitFor();
   assert.deepEqual(
     (await sim.sql(`select tipo from operacoes where encomenda_id='${E[9].id}' order by feita_em`)).map((x) => x.tipo),
     ['baixa', 'baixa_desfeita'],
   );
+});
+test('tirar outra foto: cupom de outra encomenda é recusado; o certo troca o comprovante', async () => {
+  const [a, b] = await T.pendentes(2),
+    [fa, fb] = await T.fotosDosCupons([a.id, b.id]);
+  await T.mostrarFoto(p, fa);
+  await p.getByRole('button', { name: 'O próprio morador' }).click();
+  await T.ate(async () => (await T.valor(`select foto_retirada_url from encomendas where id='${a.id}'`)) != null);
+  const primeira = await T.valor(`select foto_retirada_url from encomendas where id='${a.id}'`);
+  await T.mostrarFoto(p, fb);
+  await p.locator('#tela-baixa .recente').first().getByRole('button', { name: 'Ver foto do cupom' }).click();
+  await p.getByRole('button', { name: 'Tirar outra foto' }).click();
+  await p.locator('#tela-baixa .disparo').click();
+  await p.locator('.mensagem', { hasText: `Este cupom é de outra encomenda (${b.codigo})` }).waitFor();
+  assert.equal(await T.valor(`select foto_retirada_url from encomendas where id='${a.id}'`), primeira);
+  await T.mostrarFoto(p, fa);
+  await p.waitForTimeout(400);
+  await p.locator('#tela-baixa .disparo').click();
+  await T.ate(async () => (await T.valor(`select foto_retirada_url from encomendas where id='${a.id}'`)) !== primeira);
+  assert.equal(await T.valor(`select status<>'retirada' from encomendas where id='${b.id}'`), 't');
+  await T.mostrarFoto(p, null);
 });
 test('no computador: escolher a foto do cupom, Enter', async () => {
   const pc = await T.aparelho({ perfil: PC, tela: 'baixa' }),

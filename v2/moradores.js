@@ -1,6 +1,6 @@
 // Moradores: consulta para todos; cadastro, correção e planilha só para a Gestão (o servidor confere de novo).
 import { h, icone, mostrar, mensagem, janela, unidade, nota, plural, toque, redesenhar } from './tela.js';
-import { estado, gestao, atualizar } from './estado.js';
+import { estado, gestao, atualizar, moradorDe } from './estado.js';
 import { buscarMoradores, porUnidade } from './achar.js';
 import { rpc, gravar, explicar } from './servidor.js';
 import { campoBusca } from './busca.js';
@@ -8,17 +8,34 @@ import { campoBusca } from './busca.js';
 const PASSO = 40;
 let quantos = PASSO,
   fones = null,
+  deQuais = null, // a lista de moradores que valia quando os telefones chegaram
   erroFones = '',
   desenhado = '';
-async function carregarFones() {
-  erroFones = '';
-  try {
-    fones = await rpc('v2_telefones');
-  } catch (e) {
-    erroFones = explicar(e);
-  }
-  desenhado = '';
-  pintar();
+let pedindoFones = null,
+  aberta = false;
+const carregarFones = () =>
+  (pedindoFones ??= (async () => {
+    erroFones = '';
+    deQuais = estado.moradores;
+    try {
+      fones = await rpc('v2_telefones');
+    } catch (e) {
+      erroFones = explicar(e);
+    }
+    pedindoFones = null;
+    pintar();
+  })());
+
+/** Busca os telefones de novo antes de abrir: salvar com o campo vazio ou velho apagaria o que está no cadastro. */
+async function corrigir(m, botao) {
+  botao.disabled = true;
+  await carregarFones();
+  botao.disabled = false;
+  if (erroFones)
+    return mensagem(`${erroFones} Sem o telefone de agora não dá para corrigir o cadastro.`, 'erro', {
+      chave: 'fones',
+    });
+  editar(moradorDe(m.id) || m);
 }
 
 /** Janela única para cadastrar e corrigir. */
@@ -54,7 +71,7 @@ function editar(m = null) {
               p_nome: nome.value,
               p_apartamento: apto.value,
               p_bloco: bloco.value || null,
-              p_telefone: fone.value || null,
+              p_telefone: fone.value, // vazio apaga; sem o campo, o banco não mexe
             });
             if (r.situacao === 'ja_existe') {
               aviso.textContent = r.ativo
@@ -67,7 +84,6 @@ function editar(m = null) {
               return;
             }
             if (fones) fones[r.morador.id] = r.morador.telefone;
-            desenhado = '';
             mensagem(
               r.situacao === 'reativado'
                 ? 'Morador que estava arquivado voltou para o cadastro.'
@@ -94,7 +110,7 @@ function editar(m = null) {
 }
 function linha(m) {
   const t = fones?.[m.id],
-    fone = fones == null ? (erroFones ? '' : 'Buscando telefone…') : t || '';
+    fone = fones == null ? (erroFones ? 'Telefone não carregado' : 'Buscando telefone…') : t || '';
   return h(
     'article.item' + (fones && !m.temFone ? '.amarelo' : ''),
     h(
@@ -103,7 +119,7 @@ function linha(m) {
       gestao() &&
         h(
           'button.acao.sec.curto',
-          { type: 'button', 'aria-label': `Corrigir ${m.nome}`, onclick: () => editar(m) },
+          { type: 'button', 'aria-label': `Corrigir ${m.nome}`, onclick: (e) => corrigir(m, e.currentTarget) },
           icone('edit'),
           'Corrigir',
         ),
@@ -173,7 +189,7 @@ function pintar() {
       h('button.link', { type: 'button', onclick: carregarFones }, 'Telefones não carregados. Tentar de novo')) ||
       '',
   );
-  const a = JSON.stringify([gestao(), !!fones, erroFones, v]);
+  const a = JSON.stringify([gestao(), erroFones, v, fones && v.map((m) => fones[m.id])]);
   if (a !== desenhado) {
     desenhado = a;
     lista.replaceChildren(...v.map(linha));
@@ -211,10 +227,17 @@ export default {
   tela,
   titulo: 'Moradores',
   abrir() {
+    aberta = true;
     pintar();
-    if (!fones) carregarFones();
+    carregarFones();
     if (!toque) busca.focar();
   },
-  fechar() {},
-  dados: pintar,
+  fechar() {
+    aberta = false;
+  },
+  /** O cadastro mudou em outro aparelho, ou a internet voltou: os telefones são buscados de novo. */
+  dados() {
+    pintar();
+    if (aberta && !estado.falha && (erroFones || deQuais !== estado.moradores)) carregarFones();
+  },
 };

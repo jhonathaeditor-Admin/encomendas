@@ -1,6 +1,7 @@
 // Encomendas, Moradores e Relatórios, com os dois perfis. Uso: node --test testes/telas/consulta.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { montar, semErros, PC } from './apoio.mjs';
 const T = await montar('consulta'),
@@ -71,6 +72,19 @@ test('retiradas vêm do banco em páginas, da mais nova para a mais antiga, sem 
     ).map((x) => x.c);
   assert.deepEqual([...v].sort(), [...esperado].sort());
 });
+test('"Mostrar mais" continua funcionando nas pendentes depois de olhar o histórico', async () => {
+  const n = () => p.locator('#tela-encomendas .item').count(),
+    chip = (t) => p.locator('#tela-encomendas .chip', { hasText: new RegExp(`^${t}$`) }).click();
+  await T.ir(p, 'encomendas');
+  await p.fill('#tela-encomendas .busca input', '');
+  await chip('Retiradas');
+  await T.ate(async () => (await p.locator('#tela-encomendas .item.cinza').count()) === 30);
+  await chip('Pendentes');
+  await T.ate(async () => (await p.locator('#tela-encomendas .item.cinza').count()) === 0 && (await n()) === 30);
+  await p.locator('#tela-encomendas').getByRole('button', { name: 'Mostrar mais' }).click();
+  await T.ate(async () => (await n()) === 60);
+  await chip('Retiradas'); // o próximo teste continua daqui
+});
 test('resposta atrasada de uma busca antiga não passa por cima da nova', async () => {
   const [a, b] = await sim.sql(
     `select e.codigo_retirada c, m.nome from encomendas e join moradores m on m.id=e.morador_id where e.status='retirada' and e.codigo_rastreio is not null order by e.id limit 2`,
@@ -136,6 +150,46 @@ test('imprimir de novo pelo PDA; no computador explica que o cupom sai no PDA', 
   await g.locator('.mensagem', { hasText: 'sai pelo PDA' }).waitFor();
   await g.getByLabel('Fechar mensagem').click();
 });
+test('busca no histórico entende o apartamento escrito de qualquer jeito', async () => {
+  const [u] = await sim.sql(
+    `select m.apartamento a, m.bloco b, count(*) n from encomendas e join moradores m on m.id=e.morador_id where m.apartamento ~ '^[1-8]0[1-8]$' group by 1,2 having count(*) < 30 order by 3 desc limit 1`,
+  );
+  await T.ir(p, 'encomendas');
+  await p.locator('#tela-encomendas .chip', { hasText: /^Todas$/ }).click();
+  for (const t of [`${u.a}${u.b}`, `${u.a} bl${+u.b}`, `apto ${u.a} bloco ${u.b}`]) {
+    await buscar(p, t);
+    await T.ate(async () => (await conta(p).innerText()).startsWith(`${u.n} `));
+  }
+});
+test('lista do histórico acompanha o que mudou: impressão, aviso e baixa feita em outro aparelho', async () => {
+  const [e] = await T.pendentes(1, 'and e.impresso');
+  await sim.sql(`update encomendas set impresso=false where id='${e.id}'; select 1`);
+  await buscar(p, e.codigo);
+  const c = itens(p).filter({ hasText: e.codigo });
+  await c.getByRole('button', { name: 'Imprimir' }).click();
+  await c.getByRole('button', { name: 'Reimprimir' }).waitFor();
+  const novidade = async (s) => {
+    await sim.sql(s + '; select 1');
+    await p.evaluate(() => dispatchEvent(new Event('online')));
+  };
+  await novidade(
+    `insert into avisos_fila(encomenda_id, tipo, situacao, motivo, terminado_em) values ('${e.id}', 'chegada', 'incerto', 'x', now())`,
+  );
+  await c.locator('.selo', { hasText: 'Aviso sem confirmação' }).waitFor();
+  await novidade(
+    `update encomendas set status='retirada', retirada_em=now(), retirada_por='Outra Pessoa' where id='${e.id}'`,
+  );
+  await c.locator('.selo', { hasText: 'Retirada' }).waitFor();
+  await buscar(p, '');
+});
+test('internet que pisca numa lista do histórico não deixa erro preso nas pendentes', async () => {
+  sim.cfg.falhas = [{ rota: 'POST .*v2_historico', modo: 'nao-chega' }];
+  await p.locator('#tela-encomendas .chip', { hasText: /^Retiradas$/ }).click();
+  await p.locator('#tela-encomendas .pe', { hasText: 'Tentar de novo' }).waitFor({ timeout: 15000 });
+  await p.locator('#tela-encomendas .chip', { hasText: /^Pendentes$/ }).click();
+  sim.cfg.falhas = [];
+  await p.locator('#tela-encomendas .pe').getByRole('button', { name: 'Mostrar mais' }).waitFor();
+});
 test('Excluir só existe para a Gestão; a encomenda some e fica registrada no histórico', async () => {
   assert.equal(await p.getByRole('button', { name: 'Excluir' }).count(), 0);
   const [e] = await T.pendentes(1);
@@ -186,6 +240,67 @@ test('Moradores: Portaria só consulta; Gestão cadastra, corrige e não duplica
   await d.waitFor({ state: 'detached' });
   assert.equal(await T.numero(`select count(*) from moradores where nome_normalizado='pessoa nova ficticia'`), 1);
 });
+test('corrigir morador com internet ruim não apaga o telefone', async () => {
+  const [a] = await sim.sql(
+      `select id, nome, telefone from moradores m where ativo and central.telefone_wa(telefone) is not null and nome not in (select nome from moradores x where x.id<>m.id) order by id limit 1`,
+    ),
+    h = await T.aparelho({ quem: 'gestao', perfil: PC }),
+    corrigir = h.getByRole('button', { name: `Corrigir ${a.nome}` });
+  sim.cfg.falhas = [{ rota: 'POST .*v2_telefones', modo: 'nao-chega' }];
+  await T.ir(h, 'moradores');
+  await h.fill('#tela-moradores .busca input', a.nome);
+  await corrigir.click();
+  await h.locator('.mensagem', { hasText: 'não dá para corrigir' }).waitFor({ timeout: 15000 });
+  assert.equal(await h.locator('dialog[open]').count(), 0);
+  sim.cfg.falhas = [];
+  await corrigir.click();
+  const d = h.locator('dialog[open]');
+  assert.equal(await d.getByLabel('Telefone').inputValue(), a.telefone);
+  await d.getByLabel('Nome').fill(a.nome + ' Neto');
+  await d.getByRole('button', { name: 'Salvar alterações' }).click();
+  await d.waitFor({ state: 'detached' });
+  assert.equal(await T.valor(`select telefone from moradores where id='${a.id}'`), a.telefone);
+  await h.context().close();
+});
+test('telefone trocado em outro aparelho aparece em Moradores sem recarregar a página', async () => {
+  const [a] = await sim.sql(
+    `select id, nome from moradores m where ativo and nome not in (select nome from moradores x where x.id<>m.id) order by id desc limit 1`,
+  );
+  await T.ir(p, 'moradores');
+  await p.fill('#tela-moradores .busca input', a.nome);
+  await p.locator('#tela-moradores .item', { hasText: a.nome }).waitFor();
+  await sim.sql(`update moradores set telefone='11 94444-3333', updated_at=now() where id='${a.id}'; select 1`);
+  await p.evaluate(() => dispatchEvent(new Event('online')));
+  await p.locator('#tela-moradores .item', { hasText: '94444-3333' }).waitFor();
+});
+test('planilha com linhas incompletas: diz quantas ficaram de fora e não deixa arquivar ninguém', async () => {
+  const [a, b] = await sim.sql(
+      `select nome, apartamento, bloco from moradores where ativo order by id offset 5 limit 2`,
+    ),
+    ativos = await T.numero('select count(*) from moradores where ativo');
+  await T.ir(g, 'moradores');
+  await g.getByRole('button', { name: 'Importar planilha' }).click();
+  await g.getByLabel('Arquivo da planilha').setInputFiles({
+    name: 'incompleta.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(`Nome;Apto;Bloco\n${a.nome};${a.apartamento};${a.bloco}\n${b.nome};;${b.bloco}\n`),
+  });
+  await g.getByRole('button', { name: 'Conferir' }).click();
+  await g.locator('.alerta', { hasText: '1 linha ficou de fora' }).waitFor();
+  assert.equal(await g.getByRole('checkbox').count(), 0);
+  await g.getByRole('button', { name: 'Cancelar' }).click();
+  await g.getByRole('button', { name: 'Fechar', exact: true }).click();
+  assert.equal(await T.numero('select count(*) from moradores where ativo'), ativos);
+});
+test('morador corrigido: a encomenda dele aparece certa na lista que já estava aberta', async () => {
+  const [e] = await T.pendentes(1);
+  await T.ir(p, 'encomendas');
+  await p.fill('#tela-encomendas .busca input', e.codigo);
+  await p.locator('#tela-encomendas .item', { hasText: e.codigo }).waitFor();
+  await sim.sql(`update moradores set apartamento='909', updated_at=now() where id='${e.morador_id}'; select 1`);
+  await p.evaluate(() => dispatchEvent(new Event('online')));
+  await p.locator('#tela-encomendas .item .apto', { hasText: '909' }).waitFor();
+});
 test('planilha: "01" continua "01", telefone vazio não apaga, e só grava depois de conferir', async () => {
   const [a, b] = await sim.sql(
       `select nome, apartamento, bloco, telefone from moradores where ativo and telefone is not null and length(telefone)>9 order by id limit 2`,
@@ -217,6 +332,36 @@ test('planilha: "01" continua "01", telefone vazio não apaga, e só grava depoi
     await T.valor(`select apartamento||'/'||bloco from moradores where nome='Pessoa da Planilha'`),
     '0102/02',
   );
+});
+test('planilha do Excel com telefone digitado como número: grava o número inteiro, na coluna certa', async () => {
+  const XLSX = createRequire(import.meta.url)('../../v2/libs/xlsx.full.min.js'),
+    [a] = await sim.sql(
+      `select id, nome, apartamento, bloco from moradores m where ativo and central.telefone_wa(telefone) is not null and nome not in (select nome from moradores x where x.id<>m.id) order by id desc limit 1`,
+    ),
+    w = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(
+    w,
+    XLSX.utils.aoa_to_sheet([
+      ['Nome', 'WhatsApp', 'Apto', 'Bloco'],
+      [a.nome, 5511912340001, a.apartamento, a.bloco],
+    ]),
+    'Moradores',
+  );
+  await T.ir(g, 'moradores');
+  await g.getByRole('button', { name: 'Importar planilha' }).click();
+  await g.getByLabel('Arquivo da planilha').setInputFiles({
+    name: 'moradores.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: Buffer.from(XLSX.write(w, { type: 'array', bookType: 'xlsx' })),
+  });
+  await g.getByRole('button', { name: 'Conferir' }).click();
+  const c = g.locator('.conferencia');
+  await c.waitFor();
+  assert.match(await c.innerText(), /^0\s*novos\s*1\s*atualizados/);
+  assert.doesNotMatch(await g.locator('#tela-moradores .cartao').first().innerText(), /false|undefined|null/);
+  await g.getByRole('button', { name: 'Gravar' }).click();
+  await g.locator('.mensagem', { hasText: 'Planilha gravada: 0 novos, 1 atualizados, 0 arquivados' }).waitFor();
+  assert.equal(await T.valor(`select telefone from moradores where id='${a.id}'`), '5511912340001');
 });
 test('relatório: números iguais aos do banco e planilha com todas as linhas', async () => {
   await T.ir(g, 'relatorios');

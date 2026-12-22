@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Aparelho da demonstração</title>
+</head>
+<body>
+<script>
+// Abre a versão 2 como ela está em ../v2/index.html. Só troca o que fala com o mundo de fora: o endereço do banco e a impressora
+// (pelo mapa de módulos) e a câmera, a rede e as gavetas do navegador (em aparelho.js, que roda antes de tudo).
+fetch('../v2/index.html').then((r) => r.text()).then((t) => {
+  const mapa = {
+    imports: { '../v2/config.js': './config.js', '../v2/cupom.js': './cupom.js' },
+    scopes: { './cupom.js': { '../v2/cupom.js': '../v2/cupom.js' } },
+  };
+  t = t
+    .replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '')
+    .replace(/<link rel="(preconnect|modulepreload)"[^>]*>/g, '')
+    .replace(/\b(href|src)="(?!#|\w+:|\.\.)([^"]+)"/g, '$1="../v2/$2"')
+    .replace('<head>', '<head><script type="importmap">' + JSON.stringify(mapa) + '<\/script><script src="aparelho.js"><\/script>');
+  document.open();
+  document.write(t);
+  document.close();
+});
+</script>
+</body>
+</html>

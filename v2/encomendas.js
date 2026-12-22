@@ -15,7 +15,7 @@ import {
   redesenhar,
 } from './tela.js';
 import { estado, falta, gestao, mudou, temFone } from './estado.js';
-import { buscarEncomendas } from './achar.js';
+import { buscarEncomendas, paraHistorico } from './achar.js';
 import { rpc, explicar } from './servidor.js';
 import { ir, lembrar } from './rotas.js';
 import { avisar } from './avisar.js';
@@ -58,29 +58,31 @@ const doBanco = () => !NA_MEMORIA[filtro],
   texto = () => busca.campo.value.trim();
 
 // ---------- dados ----------
-async function buscar(continuar = false) {
+async function buscar(continuar = false, refazer = false) {
+  if (!refazer) erro = '';
   if (!doBanco()) return desenhar();
   const n = ++vez,
     u = continuar && linhas.at(-1),
     por = ['retiradas', 'retiradas_hoje', 'sem_comprovante'].includes(filtro) ? 'retirada_em' : 'recebida_em';
-  buscando = true;
-  erro = '';
-  if (!continuar) linhas = [];
-  desenhar();
+  buscando = !refazer; // refazer = as mesmas linhas de novo, sem mexer na tela enquanto não chegam
+  if (!refazer) {
+    if (!continuar) linhas = [];
+    desenhar();
+  }
   try {
     const r = await rpc('v2_historico', {
       p_filtro: filtro,
-      p_busca: texto() || null,
+      p_busca: paraHistorico(texto(), estado.moradores) || null,
       p_antes: u ? u[por] : null,
       p_antes_id: u ? u.id : null,
-      p_limite: PASSO,
+      p_limite: refazer ? Math.max(PASSO, linhas.length) : PASSO,
     });
     if (n !== vez) return;
     linhas = continuar ? [...linhas, ...r.linhas] : r.linhas;
     mais = r.mais;
   } catch (e) {
     // resposta de uma busca antiga nunca passa por cima da nova
-    if (n !== vez) return;
+    if (n !== vez || refazer) return;
     erro = explicar(e);
   }
   buscando = false;
@@ -111,6 +113,7 @@ async function imprimir(e) {
   if (!imprimeAqui) return mensagem('O cupom sai pelo PDA. Aqui ele não é impresso.', 'aviso', { chave: 'imprimir' });
   try {
     await imprimirCupom(e);
+    trocarLinha(e.id, { ...e, impresso: true });
     mensagem('Cupom enviado para a impressora.');
   } catch {
     mensagem('Não consegui abrir a impressora. Tente de novo.', 'erro', { chave: 'imprimir' });
@@ -310,9 +313,12 @@ function pintarFiltros() {
   );
   filtros.querySelector('[aria-pressed=true]')?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
 }
+/** Nas listas do banco, o que ainda está pendente aparece com a situação de agora (aviso, impressão), que já está na memória. */
+const naMemoria = (e) => estado.pendentes.find((x) => x.id === e.id),
+  deAgora = (e) => (e.status !== 'retirada' && naMemoria(e)) || e;
 function desenhar() {
   const banco = doBanco(),
-    todas = banco ? linhas : buscarEncomendas(texto(), estado.pendentes).filter(NA_MEMORIA[filtro]),
+    todas = banco ? linhas.map(deAgora) : buscarEncomendas(texto(), estado.pendentes).filter(NA_MEMORIA[filtro]),
     v = banco ? todas : todas.slice(0, quantas),
     temMais = banco ? mais : todas.length > quantas,
     carregando = banco ? buscando : !estado.pronto;
@@ -324,11 +330,7 @@ function desenhar() {
           `${banco && mais ? `Mostrando ${v.length}` : plural(todas.length, 'encomenda', 'encomendas')} · ${NOMES[filtro].toLowerCase()}${texto() ? ` · "${texto()}"` : ''}`,
         ]),
   );
-  const assinatura = JSON.stringify([
-    filtro,
-    gestao(),
-    v.map((e) => [e.id, e.status, e.aviso, e.impresso, e.foto, e.comprovante, e.retirada_em, e.nome]),
-  ]);
+  const assinatura = JSON.stringify([filtro, gestao(), v.map((e) => [dias(e.recebida_em), e])]);
   if (assinatura !== desenhado) {
     desenhado = assinatura;
     lista.replaceChildren(...v.map(cartao));
@@ -348,7 +350,8 @@ function desenhar() {
                 type: 'button',
                 disabled: buscando,
                 onclick: () => {
-                  if (banco) buscar(true);
+                  if (doBanco())
+                    buscar(true); // o botão pode ter ficado do filtro anterior: decide no toque
                   else {
                     quantas += PASSO;
                     desenhar();
@@ -393,6 +396,8 @@ export default {
     buscando = false;
   },
   dados() {
-    if (!doBanco()) desenhar();
+    // saiu, voltou ou foi excluída por outro aparelho: a lista do banco é buscada de novo, sem piscar
+    if (doBanco() && !buscando && linhas.some((e) => (e.status !== 'retirada') !== !!naMemoria(e))) buscar(false, true);
+    else desenhar();
   },
 };

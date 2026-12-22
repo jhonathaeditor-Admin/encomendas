@@ -49,6 +49,9 @@ onmessage = async ({ data }) => {
     else {
       const w = XLSX.read(b, { type: 'array', cellFormula: false, cellHTML: false }),
         s = w.Sheets[w.SheetNames[0]];
+      // telefone digitado como número aparece como 5,51E+12 no texto da célula: vale o número inteiro
+      for (const k in s)
+        if (s[k]?.t === 'n' && /E\+/i.test(s[k].w || '') && Number.isSafeInteger(s[k].v)) s[k].w = String(s[k].v);
       v = XLSX.utils.sheet_to_json(s, { header: 1, raw: false, defval: '', blankrows: false });
     }
     v = v.map((l) => l.map((c) => String(c ?? '').trim())).filter((l) => l.some(Boolean));

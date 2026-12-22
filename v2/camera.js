@@ -2,6 +2,7 @@
 import { h } from './tela.js';
 
 const ESPERA = 90_000; // sem uso por 90 s, desliga: poupa bateria e não fica filmando à toa
+let luz = false; // a lanterna que o porteiro acendeu volta sozinha quando a câmera reabre
 let fluxo = null,
   abrindo = null,
   dono = null,
@@ -25,6 +26,7 @@ function abrir() {
         c = t.getCapabilities?.() || {};
       if (c.focusMode?.includes?.('continuous'))
         t.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+      if (luz && c.torch) t.applyConstraints({ advanced: [{ torch: true }] }).catch(() => {});
       return f;
     })
     .finally(() => {
@@ -92,12 +94,15 @@ export class Visor {
   temLanterna() {
     return !!fluxo?.getVideoTracks()[0]?.getCapabilities?.().torch;
   }
+  get luz() {
+    return luz;
+  }
   async lanterna(acesa) {
     try {
       await fluxo.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: acesa }] });
-      return acesa;
+      luz = acesa;
     } catch {
-      return false;
+      luz = false;
     }
   }
   /** O que a câmera mostra agora, pronto para ir ao trabalhador. */

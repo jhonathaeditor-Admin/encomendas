@@ -90,21 +90,19 @@ export function criar({ env, fetch, emSegundoPlano, dormir, FOLEGO = 100_000 }) 
           : { resultado: 'incerto', motivo: 'o WhatsApp não confirmou o envio', geral: true };
       }
       if (r.ok) {
-        let id = null;
         try {
-          id = JSON.parse(t)?.key?.id || null;
+          return { resultado: 'enviado', id: JSON.parse(t)?.key?.id || null };
         } catch {
-          /* resposta sem JSON: aceita do mesmo jeito */
+          return { resultado: 'incerto', motivo: 'o WhatsApp não confirmou o envio', geral: true }; // página de erro com cara de resposta boa
         }
-        return { resultado: 'enviado', id };
       }
       if (/"exists"\s*:\s*false/.test(t)) return { resultado: 'falhou', motivo: 'este número não tem WhatsApp' };
+      if (/connection closed|not connected|disconnected/i.test(t))
+        return { resultado: 'falhou', motivo: 'o WhatsApp do condomínio está desconectado', geral: true }; // vem como 400 ou 500
       if (r.status === 400 && tentativa === 1) {
         antigo = !antigo;
         continue;
       } // 400 = nem tentou enviar: o formato é o da outra versão
-      if (/connection closed|not connected|disconnected/i.test(t))
-        return { resultado: 'falhou', motivo: 'o WhatsApp do condomínio está desconectado', geral: true };
       if ([401, 403, 404].includes(r.status))
         return { resultado: 'falhou', motivo: 'o servidor do WhatsApp recusou o acesso', geral: true };
       if (r.status < 500)
@@ -114,12 +112,14 @@ export function criar({ env, fetch, emSegundoPlano, dormir, FOLEGO = 100_000 }) 
   }
 
   // ---------- a fila ----------
-  async function trabalhar(trabalhador, reserva) {
+  const proximo = (trabalhador) => banco('v2_proximo_aviso', { p_trabalhador: trabalhador });
+  async function trabalhar(trabalhador, reserva, primeiro, falhas = 0) {
     const fim = Math.max(Date.now() + 15_000, Math.min(Date.now() + FOLEGO, nasceu + FOLEGO + 10_000));
-    let seguidas = 0; // antes do limite de tempo da plataforma, passa o serviço adiante
+    let seguidas = falhas, // antes do limite de tempo da plataforma, passa o serviço adiante
+      p = primeiro;
     try {
-      while (Date.now() < fim) {
-        const p = await banco('v2_proximo_aviso', { p_trabalhador: trabalhador });
+      for (; Date.now() < fim; p = null) {
+        p ??= await proximo(trabalhador);
         if (p.acao === 'esperar') {
           await dormir(Math.min(p.ms, 20_000));
           continue;
@@ -142,12 +142,13 @@ export function criar({ env, fetch, emSegundoPlano, dormir, FOLEGO = 100_000 }) 
       console.log('envio interrompido:', e.message);
       return;
     } // qualquer aparelho aberto acorda a fila de novo
-    for (const chave of [SERVICO, reserva].filter(Boolean)) {
+    for (const [i, chave] of [SERVICO, reserva, SERVICO, reserva].filter(Boolean).entries()) {
+      if (i > 1) await dormir(2500);
       try {
         const r = await fetch(`${URL_BANCO}/functions/v1/enviar-avisos`, {
           method: 'POST',
           headers: { apikey: PUBLICA, authorization: `Bearer ${chave}`, 'content-type': 'application/json' },
-          body: JSON.stringify({ acao: 'continuar', trabalhador }),
+          body: JSON.stringify({ acao: 'continuar', trabalhador, seguidas }),
           signal: AbortSignal.timeout(15_000),
         });
         await r.body?.cancel();
@@ -177,9 +178,19 @@ export function criar({ env, fetch, emSegundoPlano, dormir, FOLEGO = 100_000 }) 
     }
     if (!ZAP.url || !ZAP.chave || !ZAP.instancia)
       return responder({ ok: false, erro: 'Faltam os dados do WhatsApp no servidor.' });
-    const pedido = await req.json().catch(() => ({}));
+    const pedido = (await req.json().catch(() => null)) || {};
     if (pedido.acao === 'continuar') {
-      emSegundoPlano(trabalhar((servidor && pedido.trabalhador) || crypto.randomUUID(), servidor ? null : chave));
+      const trabalhador = pedido.trabalhador || crypto.randomUUID(); // quem passa a fila adiante manda o próprio número: o banco reconhece que é a mesma vez
+      let primeiro;
+      try {
+        primeiro = await proximo(trabalhador);
+      } catch (e) {
+        console.log('não consegui ler a fila:', e.message);
+        return e.status >= 400 && e.status < 500
+          ? responder({ ok: false, erro: 'O servidor não conseguiu ler a fila de avisos.' })
+          : responder({ ok: false, erro: 'O banco não respondeu.' }, 503);
+      }
+      emSegundoPlano(trabalhar(trabalhador, servidor ? null : chave, primeiro, +pedido.seguidas || 0));
       return responder({ ok: true });
     }
     if (pedido.acao === 'teste') {

@@ -49,6 +49,7 @@ create table if not exists public.operacoes (
   detalhe      jsonb
 );
 create index if not exists operacoes_encomenda on public.operacoes (encomenda_id, n desc);
+create index if not exists operacoes_n on public.operacoes (n desc);
 alter table public.operacoes enable row level security; -- sem regra de acesso: só as funções abaixo leem e gravam
 revoke all on public.operacoes from anon, authenticated;
 
@@ -123,9 +124,14 @@ $$ select date_trunc(p_unidade, now() at time zone 'America/Sao_Paulo') at time 
 
 create or replace function central.hora() returns int language sql stable set search_path = '' as $$ select extract(hour from now() at time zone 'America/Sao_Paulo')::int $$;
 
+-- O morador foi avisado por outro caminho (a página atual, por exemplo) depois do instante t? Vale o relógio do banco, não o do aparelho.
+create or replace function central.avisado_depois(p_encomenda uuid, t timestamptz) returns boolean language sql stable set search_path = '' as
+$$ select exists (select 1 from public.notificacoes n where n.encomenda_id = p_encomenda and n.status_envio <> 'falha' and n.created_at > t) $$;
+
 create or replace function central.pendentes(p_ids uuid[] default null) returns jsonb language sql stable set search_path = '' as $$
   select coalesce(jsonb_agg(jsonb_strip_nulls(to_jsonb(l) || jsonb_build_object('aviso', a.situacao)) order by l.recebida_em desc, l.id), '[]')
-  from central.lista l left join lateral (select f.situacao from public.avisos_fila f where f.encomenda_id = l.id order by f.n desc limit 1) a on a.situacao not in ('enviado', 'cancelado')
+  from central.lista l left join lateral (select f.situacao, f.terminado_em from public.avisos_fila f where f.encomenda_id = l.id order by f.n desc limit 1) a
+    on a.situacao in ('na_fila', 'enviando') or a.situacao in ('falhou', 'incerto') and not central.avisado_depois(l.id, a.terminado_em)
   where l.status <> 'retirada' and (p_ids is null or l.id = any (p_ids)) $$;
 
 create or replace function central.contagens() returns jsonb language sql stable set search_path = '' as $$
@@ -141,12 +147,12 @@ create or replace function central.avisos_estado() returns jsonb language sql st
     'trabalhando', coalesce(r.trabalhador_ate > now(), false), 'proximo_em', r.proximo_em,
     'com_problema', (select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'encomenda_id', p.encomenda_id, 'situacao', p.situacao, 'motivo', p.motivo, 'nome', p.nome, 'apartamento', p.apartamento, 'bloco', p.bloco) order by p.n desc), '[]')
        from (select f.*, l.nome, l.apartamento, l.bloco from public.avisos_fila f join central.lista l on l.id = f.encomenda_id and l.status <> 'retirada'
-             where f.situacao in ('falhou', 'incerto') and not exists (select 1 from public.avisos_fila g where g.encomenda_id = f.encomenda_id and g.n > f.n) order by f.n desc limit 50) p))
+             where f.situacao in ('falhou', 'incerto') and not exists (select 1 from public.avisos_fila g where g.encomenda_id = f.encomenda_id and g.n > f.n) and not central.avisado_depois(f.encomenda_id, f.terminado_em) order by f.n desc limit 50) p))
   from public.avisos_ritmo r where r.id $$;
 
--- Muda quando algo que interessa às telas muda; evita baixar a lista de novo à toa.
+-- Muda quando algo que interessa às telas muda (inclusive a virada do dia, por causa das contagens); evita baixar a lista de novo à toa.
 create or replace function central.marca() returns text language sql stable set search_path = '' as $$
-  select md5(concat_ws('|', (select max(updated_at) from public.encomendas), (select count(*) from public.encomendas where status <> 'retirada'),
+  select md5(concat_ws('|', central.dia(), (select max(n) from public.operacoes), (select max(terminado_em) from public.avisos_fila), (select max(updated_at) from public.encomendas), (select count(*) from public.encomendas where status <> 'retirada'),
     (select max(updated_at) from public.moradores), (select count(*) from public.moradores), (select max(n) from public.avisos_fila), (select count(*) from public.avisos_fila where situacao in ('na_fila', 'enviando')))) $$;
 
 create or replace function central.moradores() returns jsonb language sql stable set search_path = '' as
@@ -170,7 +176,7 @@ end $$;
 create or replace function public.v2_atualizar(p_marca text default null, p_desde timestamptz default null) returns jsonb language plpgsql stable security definer set search_path = '' as $$
 declare p text := central.exigir_acesso(); m text := central.marca(); d timestamptz := p_desde - interval '1 minute'; mexidas uuid[];
 begin
-  if m = p_marca then return jsonb_build_object('igual', true, 'agora', now(), 'avisos', central.avisos_estado()); end if;
+  if m = p_marca then return jsonb_build_object('igual', true, 'agora', now(), 'papel', p, 'avisos', central.avisos_estado()); end if;
   if p_desde > now() - interval '30 minutes' and not exists (select 1 from public.moradores where updated_at >= d) then
     mexidas := array(select e.id from public.encomendas e where e.updated_at >= d union select o.encomenda_id from public.operacoes o where o.tipo = 'exclusao' and o.feita_em >= d
       union select f.encomenda_id from public.avisos_fila f where greatest(f.pedido_em, f.enviando_desde, f.terminado_em) >= d);
@@ -234,10 +240,10 @@ begin
   return (select coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('em', x.em, 'tipo', x.tipo, 'quem', case p.papel when 'gestao' then 'Gestão' when 'portaria' then 'Portaria' end, 'detalhe', x.detalhe)) order by x.em, x.o), '[]') from (
     select feita_em em, tipo, feita_por por, detalhe - 'id' - 'morador_id' detalhe, 1 o from public.operacoes where encomenda_id = p_encomenda_id
     union all select h.alterado_em, case h.status_novo when 'recebida' then 'recebimento' when 'retirada' then 'baixa' end, null, null, 0 from public.historico_status h
-      where h.encomenda_id = p_encomenda_id and h.status_novo <> 'notificada' and not exists (select 1 from public.operacoes o where o.encomenda_id = p_encomenda_id) -- registros antigos, de antes da versão 2
+      where h.encomenda_id = p_encomenda_id and h.status_novo <> 'notificada' and h.alterado_em < coalesce((select min(o.feita_em) from public.operacoes o where o.encomenda_id = p_encomenda_id), 'infinity') -- o que aconteceu antes da versão 2
     union all select coalesce(terminado_em, pedido_em), 'aviso_' || situacao, pedido_por, case when motivo is null then null else jsonb_build_object('motivo', motivo) end, 2 from public.avisos_fila where encomenda_id = p_encomenda_id
-    union all select coalesce(n.enviada_em, n.created_at), 'aviso_enviado', null, null, 2 from public.notificacoes n where n.encomenda_id = p_encomenda_id and n.status_envio <> 'falha'
-      and not exists (select 1 from public.avisos_fila f where f.encomenda_id = p_encomenda_id and f.situacao = 'enviado' and abs(extract(epoch from f.terminado_em - n.enviada_em)) < 5)
+    union all select n.created_at, 'aviso_enviado', null, null, 2 from public.notificacoes n where n.encomenda_id = p_encomenda_id and n.status_envio <> 'falha'
+      and not exists (select 1 from public.avisos_fila f where f.encomenda_id = p_encomenda_id and f.situacao = 'enviado' and abs(extract(epoch from f.terminado_em - n.created_at)) < 5)
   ) x left join public.perfis p on p.id = x.por);
 end $$;
 
@@ -254,7 +260,10 @@ end $$;
 -- ---------------------------------------------------------------------------------------------------------
 -- 6) Gravações do porteiro: cada ação é UMA chamada, tudo ou nada, e pode ser repetida sem efeito duplo.
 -- ---------------------------------------------------------------------------------------------------------
-create or replace function public.v2_registrar(p_id uuid, p_morador_id uuid, p_transportadora text default null, p_rastreio text default null, p_peso numeric default null, p_obs text default null, p_outra_caixa boolean default false)
+-- p_ha = há quantos segundos o porteiro confirmou: sem internet, o pedido chega depois, mas vale a hora em que aconteceu (até um dia).
+create or replace function central.quando(p_ha numeric) returns timestamptz language sql stable set search_path = '' as $$ select now() - make_interval(secs => least(greatest(coalesce(p_ha, 0), 0), 86400)::float8) $$;
+
+create or replace function public.v2_registrar(p_id uuid, p_morador_id uuid, p_transportadora text default null, p_rastreio text default null, p_peso numeric default null, p_obs text default null, p_outra_caixa boolean default false, p_ha numeric default 0)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare a uuid; at boolean; cod text; i int := 0; ras text := upper(regexp_replace(coalesce(p_rastreio, ''), '[^A-Za-z0-9]', '', 'g')); abc constant text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 begin
@@ -279,8 +288,8 @@ begin
     select string_agg(substr(abc, 1 + (get_byte(b, k) & 31), 1), '') into cod from (select extensions.gen_random_bytes(4) b) x, generate_series(0, 3) k;
     continue when exists (select 1 from public.encomendas where codigo_retirada = cod and (status <> 'retirada' or recebida_em > now() - interval '90 days'));
     begin
-      insert into public.encomendas (id, morador_id, transportadora, codigo_rastreio, codigo_retirada, peso, observacoes, status)
-      values (p_id, p_morador_id, nullif(left(btrim(p_transportadora), 80), ''), nullif(left(btrim(p_rastreio), 80), ''), cod, p_peso, nullif(left(btrim(p_obs), 300), ''), 'recebida');
+      insert into public.encomendas (id, morador_id, transportadora, codigo_rastreio, codigo_retirada, peso, observacoes, status, recebida_em)
+      values (p_id, p_morador_id, nullif(left(btrim(p_transportadora), 80), ''), nullif(left(btrim(p_rastreio), 80), ''), cod, p_peso, nullif(left(btrim(p_obs), 300), ''), 'recebida', central.quando(p_ha));
       exit;
     exception when unique_violation then -- outro aparelho pegou o mesmo código agora: sorteia outro
       if exists (select 1 from public.encomendas where id = p_id) then raise; end if;
@@ -291,7 +300,7 @@ begin
   return jsonb_build_object('situacao', 'gravada', 'encomenda', central.uma(p_id));
 end $$;
 
-create or replace function public.v2_dar_baixa(p_id uuid, p_encomenda_id uuid, p_retirada_por text default null) returns jsonb language plpgsql security definer set search_path = '' as $$
+create or replace function public.v2_dar_baixa(p_id uuid, p_encomenda_id uuid, p_retirada_por text default null, p_ha numeric default 0) returns jsonb language plpgsql security definer set search_path = '' as $$
 declare st text; quem text := left(btrim(p_retirada_por), 120); -- nulo = o próprio morador; texto = nome de outra pessoa
 begin
   perform central.exigir_acesso();
@@ -304,7 +313,7 @@ begin
   end if;
   if st = 'retirada' then return jsonb_build_object('situacao', 'ja_retirada', 'encomenda', central.uma(p_encomenda_id)); end if;
   perform set_config('central.v2', '1', true);
-  update public.encomendas set status = 'retirada', retirada_em = now(), retirada_por = coalesce(quem, 'O próprio morador'), foto_retirada_url = null, assinatura_url = null where id = p_encomenda_id;
+  update public.encomendas set status = 'retirada', retirada_em = greatest(central.quando(p_ha), recebida_em), retirada_por = coalesce(quem, 'O próprio morador'), foto_retirada_url = null, assinatura_url = null where id = p_encomenda_id;
   insert into public.operacoes (id, tipo, encomenda_id, detalhe) values (p_id, 'baixa', p_encomenda_id, jsonb_build_object('status_anterior', st));
   update public.avisos_fila set situacao = 'cancelado', motivo = 'retirada antes do envio', terminado_em = now() where encomenda_id = p_encomenda_id and situacao = 'na_fila';
   perform set_config('central.v2', '', true);
@@ -390,9 +399,10 @@ begin
   perform central.exigir_acesso(true);
   if coalesce(nn, '') = '' or coalesce(ap, '') = '' then raise exception 'Preencha apartamento e nome.' using errcode = '22023'; end if;
   select * into v from public.moradores where nome_normalizado = central.limpar(nn) and apartamento = ap and coalesce(bloco, '') = coalesce(bl, '') and id is distinct from p_id;
-  if v.id is not null and (v.ativo or p_id is not null) then return jsonb_build_object('situacao', 'ja_existe', 'ativo', v.ativo); end if;
-  if p_id is not null then
-    update public.moradores set nome = nn, apartamento = ap, bloco = bl, telefone = tel, nome_normalizado = central.limpar(nn) where id = p_id returning * into v;
+  if v.id is not null and p_id is null and v.ativo and v.created_at > now() - interval '2 minutes' and v.telefone is not distinct from tel then null; -- repetição de um cadastro cuja resposta se perdeu
+  elsif v.id is not null and (v.ativo or p_id is not null) then return jsonb_build_object('situacao', 'ja_existe', 'ativo', v.ativo);
+  elsif p_id is not null then
+    update public.moradores set nome = nn, apartamento = ap, bloco = bl, telefone = case when p_telefone is null then telefone else tel end, nome_normalizado = central.limpar(nn) where id = p_id returning * into v; -- nulo = não mexer; vazio = apagar
     if v.id is null then return jsonb_build_object('situacao', 'nao_encontrado'); end if;
   elsif v.id is not null then -- estava arquivado: volta, em vez de criar outro
     update public.moradores set nome = nn, telefone = coalesce(tel, telefone), ativo = true, arquivado_em = null where id = v.id returning * into v; s := 'reativado';
@@ -403,16 +413,22 @@ end $$;
 -- Planilha: confere (p_aplicar = false) e grava (true) com a MESMA regra, tudo ou nada.
 -- Célula de telefone vazia nunca apaga o telefone cadastrado; linha repetida entra uma vez; bloco "1" e "01" são o mesmo.
 create or replace function public.v2_importar_moradores(p_linhas jsonb, p_arquivar boolean default false, p_aplicar boolean default false, p_arquivo text default null) returns jsonb language plpgsql security definer set search_path = '' as $$
-declare r jsonb;
+declare r jsonb; u public.uploads_planilha;
 begin
   perform central.exigir_acesso(true);
+  if p_aplicar then perform pg_advisory_xact_lock(hashtextextended('central.importar', 0)); end if; -- uma importação por vez
   if jsonb_typeof(p_linhas) <> 'array' or jsonb_array_length(p_linhas) > 20000 then raise exception 'Planilha inválida ou grande demais.' using errcode = '22023'; end if;
   create temp table if not exists _imp (nn text, nome text, ap text, bl text, tel text, id uuid, ativo boolean, tel_atual text) on commit drop; delete from _imp where true;
   insert into _imp select distinct on (central.limpar(x.nome), ltrim(central.limpar(x.apartamento), '0'), ltrim(central.limpar(x.bloco), '0')) central.limpar(x.nome), btrim(x.nome), btrim(x.apartamento),
-      coalesce((select m.bloco from public.moradores m where ltrim(central.limpar(m.bloco), '0') = ltrim(central.limpar(x.bloco), '0') and m.bloco is not null and btrim(coalesce(x.bloco, '')) <> '' limit 1), nullif(btrim(x.bloco), '')), nullif(btrim(x.telefone), '')
-    from jsonb_to_recordset(p_linhas) as x(nome text, apartamento text, bloco text, telefone text) where btrim(coalesce(x.nome, '')) <> '' and btrim(coalesce(x.apartamento, '')) <> ''
+      coalesce(g.bloco, nullif(btrim(x.bloco), '')), nullif(btrim(x.telefone), '')
+    from jsonb_to_recordset(p_linhas) as x(nome text, apartamento text, bloco text, telefone text)
+    left join (select distinct on (k) k, bloco from (select ltrim(central.limpar(bloco), '0') k, bloco, bool_or(ativo) em_uso from public.moradores where btrim(bloco) <> '' group by bloco) y order by k, em_uso desc) g on g.k = ltrim(central.limpar(x.bloco), '0') and btrim(coalesce(x.bloco, '')) <> '' -- o bloco fica escrito como já está no cadastro
+    where btrim(coalesce(x.nome, '')) <> '' and btrim(coalesce(x.apartamento, '')) <> ''
     order by central.limpar(x.nome), ltrim(central.limpar(x.apartamento), '0'), ltrim(central.limpar(x.bloco), '0'), (nullif(btrim(x.telefone), '') is null);
-  update _imp i set id = m.id, ativo = m.ativo, tel_atual = m.telefone from public.moradores m where m.nome_normalizado = i.nn and ltrim(central.limpar(m.apartamento), '0') = ltrim(central.limpar(i.ap), '0') and ltrim(central.limpar(m.bloco), '0') = ltrim(central.limpar(i.bl), '0');
+  update _imp i set id = m.id, ativo = m.ativo, tel_atual = m.telefone -- o mesmo morador pode ter um cadastro arquivado com o bloco escrito de outro jeito: vale o que está em uso
+    from (select distinct on (nn, ap, bl) * from (select id, ativo, telefone, updated_at, central.limpar(nome) nn, ltrim(central.limpar(apartamento), '0') ap, ltrim(central.limpar(bloco), '0') bl from public.moradores) c order by nn, ap, bl, ativo desc, updated_at desc) m
+    where m.nn = i.nn and m.ap = ltrim(central.limpar(i.ap), '0') and m.bl = ltrim(central.limpar(i.bl), '0');
+  update _imp set tel = null where central.telefone_wa(tel) is null and central.telefone_wa(tel_atual) is not null; -- número incompleto nunca entra no lugar de um que funciona
   select jsonb_build_object('linhas', count(*), 'novos', count(*) filter (where id is null), 'atualizados', count(*) filter (where id is not null and (not ativo or tel is not null and tel is distinct from tel_atual)),
       'telefones_mantidos', count(*) filter (where id is not null and tel is null and tel_atual is not null),
       'arquivar', (select count(*) from public.moradores m where m.ativo and not exists (select 1 from _imp i where i.id = m.id)),
@@ -420,6 +436,10 @@ begin
       'exemplos_arquivar', (select coalesce(jsonb_agg(e.t), '[]') from (select m.nome || ' (' || m.apartamento || coalesce(' Bl ' || m.bloco, '') || ')' t from public.moradores m where m.ativo and not exists (select 1 from _imp i where i.id = m.id) order by m.apartamento, m.nome limit 5) e))
     into r from _imp;
   if not p_aplicar then return r; end if;
+  if (r ->> 'novos')::int + (r ->> 'atualizados')::int = 0 and not (p_arquivar and (r ->> 'arquivar')::int > 0) then -- nada a fazer: pode ser a repetição de uma gravação cuja resposta se perdeu
+    select * into u from public.uploads_planilha where arquivo_nome = left(coalesce(p_arquivo, ''), 200) and enviado_por = auth.uid()::text and aplicado_em > now() - interval '3 minutes' order by aplicado_em desc limit 1;
+    if u.id is not null then return r || jsonb_build_object('aplicado', true, 'novos', u.total_novos, 'atualizados', u.total_atualizados, 'arquivados', u.total_arquivados); end if;
+  end if;
   if p_arquivar then update public.moradores m set ativo = false, arquivado_em = now() where m.ativo and not exists (select 1 from _imp i where i.id = m.id); end if;
   update public.moradores m set telefone = coalesce(i.tel, m.telefone), ativo = true, arquivado_em = null from _imp i where i.id = m.id and (not m.ativo or i.tel is not null and i.tel is distinct from m.telefone);
   insert into public.moradores (nome, apartamento, bloco, telefone, nome_normalizado) select nome, ap, bl, tel, nn from _imp where id is null;
@@ -465,7 +485,8 @@ begin
   if e.status = 'retirada' then return jsonb_build_object('situacao', 'ja_retirada', 'encomenda', central.uma(e.id)); end if;
   update public.encomendas set status = 'notificada' where id = e.id and status = 'recebida';
   update public.avisos_fila set situacao = 'cancelado', motivo = 'o porteiro informou que o morador já foi avisado', terminado_em = now() where encomenda_id = e.id and situacao in ('na_fila', 'falhou', 'incerto');
-  insert into public.notificacoes (encomenda_id, morador_id, canal, telefone_destino, status_envio, enviada_em) values (e.id, e.morador_id, 'whatsapp', (select telefone from public.moradores where id = e.morador_id), 'enviada', now());
+  insert into public.notificacoes (encomenda_id, morador_id, canal, telefone_destino, status_envio, enviada_em) select e.id, e.morador_id, 'whatsapp', (select telefone from public.moradores where id = e.morador_id), 'enviada', now()
+    where not central.avisado_depois(e.id, now() - interval '1 minute'); -- o pedido pode ser uma repetição
   return jsonb_build_object('situacao', 'avisada', 'encomenda', central.uma(e.id));
 end $$;
 
@@ -487,6 +508,7 @@ begin
   select * into r from public.avisos_ritmo where id for update;
   if r.trabalhador is distinct from p_trabalhador and r.trabalhador_ate > now() then return jsonb_build_object('acao', 'ocupado'); end if;
   update public.avisos_fila set situacao = 'incerto', motivo = 'o envio foi interrompido; confira no WhatsApp antes de reenviar', terminado_em = now() where situacao = 'enviando' and enviando_desde < now() - interval '2 minutes';
+  if not coalesce(r.fora_de_hora_ate > now(), false) then update public.avisos_fila set situacao = 'cancelado', motivo = 'o pedido era de outro dia', terminado_em = now() where situacao = 'na_fila' and pedido_em < central.dia(); end if;
   loop
     select * into f from public.avisos_fila where situacao = 'na_fila' order by n limit 1 for update;
     if f.id is null then update public.avisos_ritmo set trabalhador = null, trabalhador_ate = null where id; return jsonb_build_object('acao', 'fim'); end if;
@@ -499,7 +521,7 @@ begin
     select * into l from central.lista where id = f.encomenda_id; -- confere de novo, no último instante, se ainda faz sentido avisar
     select central.telefone_wa(telefone) into fone from public.moradores where id = l.morador_id;
     porque := case when l.id is null then 'encomenda excluída' when l.status = 'retirada' then 'retirada antes do envio' when fone is null then 'morador sem telefone'
-      when exists (select 1 from public.notificacoes n where n.encomenda_id = l.id and n.status_envio <> 'falha' and n.enviada_em > f.pedido_em) then 'já avisado por outro aparelho' end; -- a página atual pode avisar no meio do caminho
+      when central.avisado_depois(l.id, f.pedido_em) then 'já avisado por outro aparelho' end; -- a página atual pode avisar no meio do caminho
     if porque is not null then update public.avisos_fila set situacao = 'cancelado', motivo = porque, terminado_em = now() where id = f.id; continue; end if;
     update public.avisos_fila set situacao = 'enviando', enviando_desde = now(), tentativas = tentativas + 1 where id = f.id;
     return jsonb_build_object('acao', 'enviar', 'id', f.id, 'tipo', f.tipo, 'numero', fone, 'nome', l.nome, 'apartamento', l.apartamento, 'bloco', l.bloco, 'codigo', l.codigo, 'transportadora', l.transportadora, 'dias', floor(extract(epoch from now() - l.recebida_em) / 86400));
@@ -511,6 +533,7 @@ create or replace function public.v2_concluir_aviso(p_id uuid, p_resultado text,
 declare f public.avisos_fila; r public.avisos_ritmo; m record;
 begin
   if p_resultado not in ('enviado', 'falhou', 'incerto') then raise exception 'resultado desconhecido' using errcode = '22023'; end if;
+  perform 1 from public.avisos_ritmo where id for update; -- mesma ordem de travas de v2_avisar
   if p_parar then update public.avisos_fila set situacao = 'cancelado', motivo = left(coalesce(p_motivo, 'envio interrompido'), 300), terminado_em = now() where situacao = 'na_fila'; end if;
   update public.avisos_fila set situacao = p_resultado, provedor_id = p_provedor_id, motivo = left(p_motivo, 300), terminado_em = now() where id = p_id and situacao in ('enviando', 'incerto') returning * into f;
   if f.id is null then return 'ja_concluido'; end if;

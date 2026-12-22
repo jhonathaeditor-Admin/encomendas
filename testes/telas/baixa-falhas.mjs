@@ -6,7 +6,7 @@ const T = await montar('baixa_falhas'),
   { sim } = T,
   p = await T.aparelho({ tela: 'baixa' }),
   E = await T.pendentes(
-    12,
+    15,
     `and (select count(*) from encomendas x where x.morador_id=e.morador_id and x.status<>'retirada')=1`,
   ),
   F = await T.fotosDosCupons(E.map((e) => e.id));
@@ -99,6 +99,53 @@ test('foto que não sobe: a baixa vale na hora, a tela avisa, e a foto sobe quan
   await p.evaluate(() => dispatchEvent(new Event('online')));
   await saiu(E[6].id, 20000);
   await p.locator('#fotos-na-fila').waitFor({ state: 'hidden' });
+});
+test('uma foto que o servidor sempre recusa não segura as outras', async () => {
+  sim.cfg.falhas = [{ rota: 'POST /storage', modo: 'erro', status: 500, vezes: 1 }];
+  await passar(12);
+  await linha(p, E[12].codigo).locator('.selo.verde').waitFor();
+  const op = await T.valor(`select id from operacoes where tipo='baixa' and encomenda_id='${E[12].id}'`);
+  sim.cfg.falhas = [{ rota: `POST /storage.*${op}`, modo: 'erro', status: 500 }];
+  await passar(13);
+  await saiu(E[13].id, 30000);
+  assert.equal((await ver(E[12].id)).foto || null, null);
+  sim.cfg.falhas = [];
+  await p.evaluate(() => dispatchEvent(new Event('online')));
+  await saiu(E[12].id, 20000);
+});
+test('aparelho sem espaço para guardar a foto: avisa para não fechar, e a foto sobe assim mesmo', async () => {
+  await p.evaluate(() => {
+    window.guardarDeVerdade = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...a) {
+      if (this.name === 'fotos') throw new DOMException('cheio', 'QuotaExceededError');
+      return window.guardarDeVerdade.apply(this, a);
+    };
+  });
+  sim.cfg.falhas = [{ rota: 'POST /storage', modo: 'nao-chega' }];
+  await passar(14);
+  await p.locator('.mensagem', { hasText: 'Não feche esta página até elas subirem' }).waitFor({ timeout: 20000 });
+  sim.cfg.falhas = [];
+  await p.evaluate(() => {
+    IDBObjectStore.prototype.put = window.guardarDeVerdade;
+    dispatchEvent(new Event('online'));
+  });
+  await saiu(E[14].id, 20000);
+});
+test('código digitado e consulta sem rede: tentar de novo continua exigindo a foto do cupom', async () => {
+  await T.mostrarFoto(p, null);
+  await sim.sql(
+    `insert into encomendas(morador_id, codigo_retirada, status) values ('${E[11].morador_id}', 'Z9Z8', 'notificada'); select 1`,
+  );
+  sim.cfg.falhas = ['v2_por_codigo', 'v2_atualizar'].map((f) => ({ rota: 'POST .*' + f, modo: 'nao-chega' }));
+  await p.fill('#tela-baixa .busca input', 'Z9Z8');
+  await p.getByRole('button', { name: /Ver se Z9Z8 já foi retirada/ }).click();
+  await p.locator('.cartao.erro', { hasText: 'Não consegui consultar Z9Z8' }).waitFor({ timeout: 15000 });
+  sim.cfg.falhas = [];
+  await p.getByRole('button', { name: 'Tentar de novo' }).click();
+  await p.locator('#tela-baixa .entrega', { hasText: 'Z9Z8' }).waitFor();
+  await p.waitForTimeout(500);
+  assert.equal(await p.getByRole('button', { name: 'O próprio morador' }).isEnabled(), false);
+  await p.getByRole('button', { name: 'Cancelar' }).click();
 });
 test('sessão encerrada: pede para entrar, não diz que registrou, e grava depois do login', async () => {
   await T.mostrarFoto(p, F[7]);

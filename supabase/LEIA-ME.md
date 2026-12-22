@@ -1,8 +1,12 @@
 # Ligar a versão 2
 
-Faça na ordem. Os passos 1 a 3 não mudam nada na página atual, que continua funcionando o tempo todo. O melhor horário é fora do pico da portaria.
+Faça na ordem. Nenhum passo muda a página atual, que continua funcionando o tempo todo. O melhor horário é fora do pico da portaria.
 
-Tudo é feito no painel do Supabase, no projeto da Central.
+Os passos 1 a 3 são feitos no painel do Supabase, no projeto da Central.
+
+## Antes de começar: teste no PDA
+
+Com a pasta `v2/` já publicada, abra no PDA `https://jhonathaeditor-admin.github.io/encomendas/demonstracao/`. Em **Controles**, escolha **Câmera de verdade** e **Imprimir de verdade**. Fotografe uma etiqueta qualquer, confirme, assine o cupom que sair e dê baixa nele. Os moradores são inventados e nada é gravado. Se a câmera, a impressão e a leitura do cupom funcionarem ali, funcionam na versão 2.
 
 ## 1. Cópia de segurança
 
@@ -31,7 +35,9 @@ Nenhuma mensagem sai sozinha por causa deste passo. As mensagens só saem quando
 
 ## 4. Página
 
-A página da versão 2 é publicada quando a pasta `v2/` entra na ramificação principal do repositório. Depois de um ou dois minutos, abra `https://jhonathaeditor-admin.github.io/encomendas/v2/` e entre com a mesma conta de sempre.
+Abra `https://jhonathaeditor-admin.github.io/encomendas/v2/` e entre com a mesma conta de sempre. Até o passo 2, essa página só dizia que a versão nova ainda não tinha sido ligada.
+
+A página é publicada quando a pasta `v2/` entra na ramificação principal do repositório, e leva um ou dois minutos para aparecer. Isso pode ser feito antes de tudo, sem risco.
 
 # Voltar atrás
 

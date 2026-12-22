@@ -51,6 +51,14 @@ for (const f of js)
     const t = semComentario(ler(f));
     for (const [r, v] of JS) assert.doesNotMatch(t, r, `precisa do Chrome ${v}`);
   });
+test('a demonstração também abre no PDA', () => {
+  const pasta = new URL('../../demonstracao/', import.meta.url),
+    abre = (f) => semComentario(readFileSync(new URL(f, pasta), 'utf8'));
+  for (const f of readdirSync(pasta))
+    for (const [r, v] of JS) assert.doesNotMatch(abre(f), r, `${f} precisa do Chrome ${v}`);
+  for (const [r, v] of CSS)
+    if (v) assert.doesNotMatch(abre('index.html').split('</style>')[0], r, `precisa do Chrome ${v}`);
+});
 test('nenhum texto do banco ou da etiqueta vira HTML', () => {
   for (const f of js)
     assert.doesNotMatch(

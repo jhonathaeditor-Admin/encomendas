@@ -38,7 +38,7 @@ Abre um navegador na versão 2 com a câmera simulada. As contas de teste são `
 | `node --test testes/telas/receber.mjs` (e os outros da pasta) | as telas, como o porteiro usa, conferindo o que ficou gravado |
 | `node testes/banco/ensaiar.mjs antes` | ensaio da migração: aplica com gente gravando, compara, desfaz e aplica de novo |
 
-`testes/telas/juntas.mjs` usa a página atual e a versão 2 ao mesmo tempo no mesmo banco.
+`testes/telas/juntas.mjs` usa a página atual e a versão 2 ao mesmo tempo no mesmo banco. `testes/telas/demonstracao.mjs` confere a demonstração, inclusive que ela não encosta no login nem nas fotos da Central de verdade que estejam no mesmo navegador.
 
 ## Medir
 

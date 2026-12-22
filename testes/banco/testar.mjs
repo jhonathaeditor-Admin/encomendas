@@ -178,6 +178,23 @@ t('outra pessoa sem nome é recusada e nada muda', async () => {
   );
   igual(await um(`select status from encomendas where id='${a}'`), 'recebida');
 });
+t('sem internet na hora: vale quando o porteiro confirmou, com limite de um dia e nunca antes da chegada', async () => {
+  const [m] = await sql(`select id from moradores where ativo limit 1`),
+    ha = (c, id) => um(`select round(extract(epoch from now() - ${c}))::int from encomendas where id='${id}'`),
+    a = novo(),
+    b = novo();
+  await rpc('portaria', 'v2_registrar', { p_id: a, p_morador_id: m.id, p_ha: 7200 });
+  igual(Math.abs(+(await ha('recebida_em', a)) - 7200) < 5, true);
+  await rpc('portaria', 'v2_dar_baixa', { p_id: novo(), p_encomenda_id: a, p_ha: 3600 });
+  igual(Math.abs(+(await ha('retirada_em', a)) - 3600) < 5, true);
+  await rpc('portaria', 'v2_registrar', { p_id: b, p_morador_id: m.id, p_ha: 999999 });
+  igual(Math.abs(+(await ha('recebida_em', b)) - 86400) < 5, true);
+  await rpc('portaria', 'v2_registrar', { p_id: b, p_morador_id: m.id });
+  const c = novo();
+  await rpc('portaria', 'v2_registrar', { p_id: c, p_morador_id: m.id });
+  await rpc('portaria', 'v2_dar_baixa', { p_id: novo(), p_encomenda_id: c, p_ha: 3600 });
+  igual(await um(`select retirada_em >= recebida_em from encomendas where id='${c}'`), 't');
+});
 t('duas sessões dando baixa juntas: uma grava, a outra fica sabendo quem levou', async () => {
   for (let i = 0; i < 15; i++) {
     const a = await pend(),
@@ -414,7 +431,7 @@ t('cadastro avisa repetido, reativa arquivado e edita', async () => {
   const c = (a) => rpc('gestao', 'v2_salvar_morador', { p_id: null, p_bloco: '01', p_apartamento: '909', ...a }),
     a = await c({ p_nome: 'Ítalo Teste' });
   igual(a.situacao, 'salvo');
-  igual((await c({ p_nome: ' italo teste ' })).situacao, 'ja_existe');
+  igual((await c({ p_nome: ' italo teste ', p_telefone: '11 98888-0000' })).situacao, 'ja_existe');
   await sql(`update moradores set ativo=false where id='${a.morador.id}'; select 1`);
   igual((await c({ p_nome: 'ITALO TESTE', p_telefone: '11 90000-0001' })).situacao, 'reativado');
   igual(
@@ -454,6 +471,107 @@ t(
     );
   },
 );
+t('planilha: com um cadastro em uso e outro arquivado da mesma pessoa, vale o que está em uso', async () => {
+  const [m] = await sql(
+    `select * from moradores where ativo and bloco='01' and id in (select morador_id from encomendas where status<>'retirada') order by id limit 1`,
+  );
+  await sql(
+    `insert into moradores(nome, apartamento, bloco, nome_normalizado, ativo, telefone) values (${lit(m.nome)}, ${lit(m.apartamento)}, '1', ${lit(m.nome_normalizado)}, false, '11 90000-0000'); select 1`,
+  );
+  const todos = await sql(`select nome, apartamento, bloco, telefone from moradores where ativo order by id`),
+    c = await rpc('gestao', 'v2_importar_moradores', { p_linhas: todos, p_arquivar: true });
+  igual([c.novos, c.arquivar, c.atualizados], [0, 0, 0]);
+  await rpc('gestao', 'v2_importar_moradores', { p_linhas: todos, p_arquivar: true, p_aplicar: true });
+  igual(await um(`select ativo from moradores where id='${m.id}'`), 't');
+  igual(
+    await um(
+      `select count(*) from moradores where ativo and nome_normalizado=${lit(m.nome_normalizado)} and apartamento=${lit(m.apartamento)}`,
+    ),
+    '1',
+  );
+});
+t('telefone: sem o campo não mexe, vazio apaga; planilha não troca um que serve por um que não serve', async () => {
+  const [m] = await sql(
+      `select * from moradores where ativo and central.telefone_wa(telefone) is not null order by id desc limit 1`,
+    ),
+    salvar = (a) =>
+      rpc('gestao', 'v2_salvar_morador', {
+        p_id: m.id,
+        p_nome: m.nome,
+        p_apartamento: m.apartamento,
+        p_bloco: m.bloco,
+        ...a,
+      }),
+    fone = () => um(`select telefone from moradores where id='${m.id}'`),
+    linha = [{ nome: m.nome, apartamento: m.apartamento, bloco: m.bloco, telefone: '5.51191E+12' }];
+  await salvar({});
+  igual(await fone(), m.telefone, 'sem o campo:');
+  const c = await rpc('gestao', 'v2_importar_moradores', { p_linhas: linha, p_aplicar: true });
+  igual([c.atualizados, c.telefones_mantidos], [0, 1]);
+  igual(await fone(), m.telefone, 'planilha com número estragado:');
+  await salvar({ p_telefone: '' });
+  igual(await fone(), null, 'campo vazio:');
+});
+t('histórico de encomenda antiga continua mostrando quando ela chegou, depois da baixa pela versão 2', async () => {
+  const [e] = await sql(
+    `select e.id from encomendas e where status='notificada' and not exists (select 1 from operacoes o where o.encomenda_id=e.id) and exists (select 1 from historico_status h where h.encomenda_id=e.id) order by recebida_em limit 1`,
+  );
+  await rpc('portaria', 'v2_dar_baixa', { p_id: novo(), p_encomenda_id: e.id });
+  const v = (await rpc('portaria', 'v2_rastro', { p_encomenda_id: e.id }))
+    .map((x) => x.tipo)
+    .filter((x) => !/^aviso/.test(x));
+  igual(v, ['recebimento', 'baixa']);
+});
+t(
+  'resposta perdida: repetir o cadastro, a planilha ou o "já foi avisado" devolve o resultado da primeira vez',
+  async () => {
+    const c = {
+        p_id: null,
+        p_nome: 'Repetida Teste',
+        p_apartamento: '911',
+        p_bloco: '02',
+        p_telefone: '11 97777-0000',
+      },
+      a = await rpc('gestao', 'v2_salvar_morador', c),
+      b = await rpc('gestao', 'v2_salvar_morador', c);
+    igual([b.situacao, b.morador.id], ['salvo', a.morador.id]);
+    const p = {
+        p_linhas: [{ nome: 'Da Planilha Repetida', apartamento: '912', bloco: '02', telefone: '' }],
+        p_aplicar: true,
+        p_arquivo: 'repetida.xlsx',
+      },
+      x = await rpc('gestao', 'v2_importar_moradores', p),
+      y = await rpc('gestao', 'v2_importar_moradores', p);
+    igual([x.novos, y.novos, y.aplicado], [1, 1, true]);
+    igual(await um(`select count(*) from uploads_planilha where arquivo_nome='repetida.xlsx'`), '1');
+    const [e] = await sql(`select id from encomendas where status='notificada' order by random() limit 1`),
+      n = () => um(`select count(*) from notificacoes where encomenda_id='${e.id}'`),
+      antes = +(await n());
+    for (let i = 0; i < 2; i++) await rpc('portaria', 'v2_marcar_avisada', { p_encomenda_id: e.id });
+    igual(+(await n()) - antes, 1);
+  },
+);
+t('a tela dos outros aparelhos percebe: retirada excluída, "já foi avisado" e virada do dia', async () => {
+  const marca = async () => (await rpc('portaria', 'v2_abrir')).marca,
+    [saiu] = await sql(`select id from encomendas where status='retirada' order by random() limit 1`),
+    [avisada] = await sql(
+      `select e.id from encomendas e join moradores m on m.id=e.morador_id where status='notificada' and central.telefone_wa(m.telefone) is not null order by random() limit 1`,
+    );
+  let a = await marca();
+  await rpc('gestao', 'v2_excluir', { p_id: novo(), p_encomenda_id: saiu.id });
+  igual((await marca()) === a, false, 'excluir retirada:');
+  await sql(
+    `insert into avisos_fila(encomenda_id, tipo, situacao, terminado_em) values ('${avisada.id}', 'reaviso', 'falhou', now() - interval '1 hour'); select 1`,
+  );
+  a = await marca();
+  await rpc('portaria', 'v2_marcar_avisada', { p_encomenda_id: avisada.id });
+  igual((await marca()) === a, false, 'já foi avisado:');
+  igual(
+    (await rpc('gestao', 'v2_atualizar', { p_marca: await marca() })).papel,
+    'gestao',
+    'resposta "igual" diz o papel:',
+  );
+});
 t('planilha completa: arquiva quem não veio e traz de volta quem voltou', async () => {
   const todos = await sql(`select nome, apartamento, bloco, telefone from moradores where ativo order by id`),
     fora = todos.pop(),
@@ -760,6 +878,38 @@ t('"avisar todos" não repete um aviso incerto; só reenvia se o porteiro mandar
   await rpc('portaria', 'v2_avisar', { p_tipo: 'chegada', p_encomenda_id: a.encomenda_id, p_fora_de_hora: true });
   igual(await vivos(), '1', 'um só');
 });
+t(
+  'avisada pela página atual, com o relógio do aparelho errado: não sai mensagem em dobro nem fica como problema',
+  async () => {
+    await rpc('portaria', 'v2_parar_avisos');
+    await sql(
+      `update encomendas set status='notificada' where status='recebida'; update avisos_ritmo set proximo_em=now(), trabalhador=null, trabalhador_ate=null; select 1`,
+    );
+    const [m] = await sql(`select id from moradores where ativo and central.telefone_wa(telefone) is not null limit 1`),
+      nova = async () => (await rpc('portaria', 'v2_registrar', { p_id: novo(), p_morador_id: m.id })).encomenda.id,
+      pelaAtual = (id) =>
+        sql(
+          `insert into notificacoes(encomenda_id, morador_id, status_envio, enviada_em) values ('${id}', '${m.id}', 'enviada', now() - interval '3 minutes'); select 1`,
+        ),
+      a = await nova();
+    await rpc('portaria', 'v2_avisar', { p_encomenda_id: a, p_fora_de_hora: true });
+    await pelaAtual(a);
+    await sql(`update avisos_ritmo set proximo_em=now(); select 1`);
+    igual((await rpc('servidor', 'v2_proximo_aviso', { p_trabalhador: novo() })).acao, 'fim');
+    const b = await nova(),
+      aviso = async () => (await rpc('portaria', 'v2_abrir')).pendentes.find((x) => x.id === b).aviso;
+    await sql(
+      `insert into avisos_fila(encomenda_id, tipo, situacao, terminado_em) values ('${b}', 'chegada', 'falhou', now() - interval '1 minute'); select 1`,
+    );
+    igual(await aviso(), 'falhou');
+    await pelaAtual(b);
+    igual(await aviso(), undefined);
+    igual(
+      (await rpc('portaria', 'v2_avisos')).com_problema.some((x) => x.encomenda_id === b),
+      false,
+    );
+  },
+);
 t('aviso já dado pela página atual depois do pedido é cancelado, não repetido', async () => {
   await rpc('portaria', 'v2_parar_avisos');
   const m = (await sql(`select id from moradores where ativo and telefone='11 98888-7777'`))[0],

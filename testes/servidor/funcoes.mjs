@@ -30,6 +30,7 @@ function ligar(ctx) {
       }
       await ctx.espera(x.ms ?? ctx.tempo('disparar-whatsapp'));
       if (x.status >= 300) return new Response(JSON.stringify(x.corpo || {}), { status: x.status });
+      if (x.texto) return new Response(x.texto, { status: 200 });
       ctx.mensagens.push({ numero, texto, em: Date.now(), origem: 'servidor' });
       return new Response(JSON.stringify({ key: { id: 'TESTE' + ctx.mensagens.length }, status: 'PENDING' }), {
         status: 201,
@@ -52,6 +53,9 @@ function ligar(ctx) {
 export const funcoes = {
   async 'enviar-avisos'({ corpo, req, ctx }) {
     ctx.trabalhos ??= [];
+    // cfg.portao = o "Verify JWT" do painel: recusa a chamada antes de ela chegar à função
+    if (ctx.cfg.portao && !ctx.cfg.portao((req.headers.authorization || '').replace(/^Bearer /, '')))
+      return { s: 401, h: { 'content-type': 'application/json' }, b: Buffer.from('{"message":"Invalid JWT"}') };
     if (!atender || ctx.cfg.religar) {
       atender = ligar(ctx);
       ctx.cfg.religar = false;

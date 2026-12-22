@@ -1,5 +1,5 @@
 // Importar planilha: escolher o arquivo → conferir as colunas → ver o que vai mudar → gravar. A conferência usa a mesma regra da gravação, no servidor.
-import { h, icone, mensagem, plural } from './tela.js';
+import { h, icone, mensagem, plural, perguntar } from './tela.js';
 import { simples } from './achar.js';
 import { rpc, explicar } from './servidor.js';
 
@@ -7,8 +7,8 @@ const PISTAS = {
   nome: ['nome', 'morador', 'residente'],
   apartamento: ['apart', 'apto', 'unidade', 'ap', 'numero'],
   bloco: ['bloco', 'torre', 'ala'],
-  telefone: ['tel', 'celular', 'whats', 'fone', 'contato'],
-};
+  telefone: ['tel', 'cel', 'whats', 'zap', 'fone', 'contato'],
+}; // valem no começo de uma palavra: "ap" não é "whatsapp"
 const ler = (arquivo) =>
   new Promise((ok, erro) => {
     const w = new Worker(new URL('planilha-worker.js', import.meta.url));
@@ -61,7 +61,9 @@ export default function importar(aoTerminar) {
     const usadas = new Set(),
       escolha = {},
       campo = (chave, rotulo) => {
-        const i = cols.findIndex((c, k) => !usadas.has(k) && PISTAS[chave].some((p) => simples(c).includes(p)));
+        const i = cols.findIndex(
+          (c, k) => !usadas.has(k) && PISTAS[chave].some((p) => ` ${simples(c)}`.includes(' ' + p)),
+        );
         if (i >= 0) usadas.add(i);
         const s = h(
           'select',
@@ -71,13 +73,18 @@ export default function importar(aoTerminar) {
         escolha[chave] = s;
         return h('label', rotulo, s);
       };
+    // o palpite do telefone vem antes: "Número de telefone" não é o número do apartamento
+    const nome = campo('nome', 'Nome'),
+      telefone = campo('telefone', 'Telefone'),
+      apartamento = campo('apartamento', 'Apartamento'),
+      bloco = campo('bloco', 'Bloco');
     corpo.replaceChildren(
       h(
         'p.miudo',
         `${plural(linhas.length, 'linha lida', 'linhas lidas')} de ${nomeArquivo}. Confira qual coluna é qual:`,
       ),
-      h('div.dupla', campo('nome', 'Nome'), campo('apartamento', 'Apartamento')),
-      h('div.dupla', campo('bloco', 'Bloco'), campo('telefone', 'Telefone')),
+      h('div.dupla', nome, apartamento),
+      h('div.dupla', bloco, telefone),
       h(
         'div.botoes',
         h('button.acao.sec', { type: 'button', onclick: inicio }, 'Outro arquivo'),
@@ -102,7 +109,8 @@ export default function importar(aoTerminar) {
                   .filter((x) => x.nome && x.apartamento);
               b.disabled = true;
               try {
-                conferir(v, await rpc('v2_importar_moradores', { p_linhas: v }, { prazo: 30_000 }), q);
+                const r = await rpc('v2_importar_moradores', { p_linhas: v }, { prazo: 30_000 });
+                conferir(v, r, q, linhas.length - v.length);
               } catch (x) {
                 falhou(explicar(x));
               } finally {
@@ -115,9 +123,14 @@ export default function importar(aoTerminar) {
       ),
     );
   }
-  function conferir(v, r, q) {
+  function conferir(v, r, q, ignoradas) {
     const arquivar = h('input', { type: 'checkbox' }),
+      conhecidos = r.linhas - r.novos,
+      podeArquivar = r.arquivar > 0 && !ignoradas && conhecidos > 0, // com linha faltando, arquivaria quem ainda mora no prédio
       alertas = [
+        ignoradas > 0 &&
+          `${plural(ignoradas, 'linha ficou de fora', 'linhas ficaram de fora')} por estar sem nome ou sem apartamento.`,
+        !conhecidos && 'Nenhum nome da planilha bate com o cadastro. Confira se as colunas estão certas.',
         q.bloco == null && 'A planilha está sem a coluna Bloco: moradores podem ser cadastrados em dobro.',
         r.novos > 20 &&
           r.novos > r.linhas * 0.3 &&
@@ -125,7 +138,7 @@ export default function importar(aoTerminar) {
       ].filter(Boolean);
     const numero = (n, t) => h('div', h('b', n.toLocaleString('pt-BR')), h('span', t)),
       exemplos = (t, l) => l.length > 0 && h('p.miudo', `${t}: ${l.join(', ')}${l.length === 5 ? '…' : ''}`);
-    corpo.replaceChildren(
+    const partes = [
       h(
         'div.conferencia',
         numero(r.novos, 'novos'),
@@ -138,13 +151,15 @@ export default function importar(aoTerminar) {
       r.telefones_mantidos > 0 &&
         h(
           'p.miudo',
-          `${plural(r.telefones_mantidos, 'telefone já cadastrado será mantido', 'telefones já cadastrados serão mantidos')}, porque a planilha está sem ${r.telefones_mantidos === 1 ? 'ele' : 'eles'}.`,
+          `${plural(r.telefones_mantidos, 'telefone já cadastrado será mantido', 'telefones já cadastrados serão mantidos')}, porque na planilha ${r.telefones_mantidos === 1 ? 'ele está vazio ou incompleto' : 'eles estão vazios ou incompletos'}.`,
         ),
-      r.arquivar > 0 && h('label.marcar', arquivar, `Arquivar os ${r.arquivar} que não estão na planilha`),
+      podeArquivar && h('label.marcar', arquivar, `Arquivar os ${r.arquivar} que não estão na planilha`),
       r.arquivar > 0 &&
         h(
           'p.miudo',
-          'Deixe desmarcado se a planilha tem só alguns moradores. Marque só quando for a lista completa do prédio.',
+          podeArquivar
+            ? 'Deixe desmarcado se a planilha tem só alguns moradores. Marque só quando for a lista completa do prédio.'
+            : 'Para arquivar quem saiu, a planilha precisa ter nome e apartamento em todas as linhas.',
         ),
       h(
         'div.botoes',
@@ -155,6 +170,16 @@ export default function importar(aoTerminar) {
             type: 'button',
             onclick: async (e) => {
               const b = e.currentTarget;
+              if (
+                arquivar.checked &&
+                !(await perguntar(
+                  `Arquivar ${plural(r.arquivar, 'morador', 'moradores')}?`,
+                  'Eles deixam de aparecer em Receber. As encomendas que já têm continuam na lista. Para trazer alguém de volta, use Cadastrar morador.',
+                  'Arquivar e gravar',
+                  { perigo: true },
+                ))
+              )
+                return;
               b.disabled = true;
               aviso.textContent = '';
               try {
@@ -177,7 +202,8 @@ export default function importar(aoTerminar) {
           'Gravar',
         ),
       ),
-    );
+    ];
+    corpo.replaceChildren(...partes.filter(Boolean));
   }
   inicio();
   return caixa;

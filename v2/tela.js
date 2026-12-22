@@ -45,6 +45,32 @@ export function redesenhar(e, ...filhos) {
 export const toque = matchMedia('(pointer: coarse)').matches; // PDA ou celular
 export const android = /Android/i.test(navigator.userAgent);
 
+// Toque duplo: a tela muda no primeiro toque, e o segundo cairia no botão que acabou de aparecer embaixo do dedo.
+let anterior = null;
+addEventListener(
+  'click',
+  (e) => {
+    if (!e.isTrusted || !e.detail) return; // teclado e cliques feitos pelo código
+    const alvo = e.target.closest?.('button, a'),
+      a = anterior;
+    if (alvo && a && alvo !== a.alvo && e.timeStamp - a.em < 450 && Math.hypot(e.clientX - a.x, e.clientY - a.y) < 40) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+    anterior = { alvo, em: e.timeStamp, x: e.clientX, y: e.clientY };
+  },
+  true,
+);
+// Enter segurado: só a primeira vez vale, para não confirmar sem querer o que apareceu depois.
+addEventListener(
+  'keydown',
+  (e) => {
+    if (e.repeat && (e.key === 'Enter' || (e.key === ' ' && e.target.matches?.('button')))) e.preventDefault();
+  },
+  true,
+);
+
 // ---------- datas ----------
 let diferenca = 0; // relógio do servidor menos o do aparelho: "há 5 min" fica certo mesmo com o PDA fora de hora
 export const acertarRelogio = (iso) => {
@@ -61,6 +87,8 @@ export function dataHora(iso) {
   );
 }
 export const hora = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+/** Segundos desde um instante deste aparelho. */
+export const haSegundos = (t) => (t ? Math.max(0, Math.round((Date.now() - t) / 1000)) : 0);
 export const dias = (iso) => Math.max(0, Math.floor((agora() - Date.parse(iso)) / 864e5)); // períodos completos de 24 h, como sempre foi
 const meiaNoite = (t) => new Date(t).setHours(0, 0, 0, 0);
 export function haQuanto(iso) {
@@ -155,7 +183,7 @@ export function janela(titulo, montar, { largura } = {}) {
   });
 }
 addEventListener('popstate', () => {
-  for (const d of [...document.querySelectorAll('dialog[open]')].slice(nivel())) d.close();
+  for (const d of [...document.querySelectorAll('.janela[open]')].slice(nivel())) d.close();
 });
 export const perguntar = (titulo, texto, sim, { nao = 'Cancelar', perigo = false } = {}) =>
   janela(titulo, (fechar) => [

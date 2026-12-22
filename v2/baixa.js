@@ -16,12 +16,20 @@ import {
   porQuem,
   toque,
   redesenhar,
+  haSegundos,
 } from './tela.js';
 import { estado, mudou, pendentesDa } from './estado.js';
 import { buscarEncomendas, codigoDoCupom } from './achar.js';
-import { gravar, rpc, semResposta, explicar } from './servidor.js';
+import { gravar, rpc, semResposta, explicar, usuario } from './servidor.js';
 import { Visor, LeitorQr, jpegs, qrDaFoto, GUARDAR } from './camera.js';
-import { guardarFoto, guardarOperacao, guardarNoAparelho, encerrarOperacao, operacoesGuardadas } from './fotos.js';
+import {
+  guardarFoto,
+  guardarOperacao,
+  guardarNoAparelho,
+  encerrarOperacao,
+  operacoesGuardadas,
+  fotoGuardada,
+} from './fotos.js';
 import { verFoto, desfazerBaixa } from './acoes.js';
 import { campoBusca } from './busca.js';
 
@@ -94,7 +102,9 @@ async function abrirCodigo(codigo, foto = null, inteiro = false) {
     return dizer('Esta baixa já está sendo gravada.');
   const e = estado.pendentes.find((x) => x.codigo === codigo);
   if (e) return comecar(e, foto, inteiro);
-  const c = (consulta = { codigo, situacao: 'procurando' });
+  if (recentes.some((r) => r.e.codigo === codigo && r.situacao === 'registrada' && haSegundos(r.em) < 60))
+    return dizer('Esta baixa acabou de ser registrada.'); // o cupom passou de novo na câmera
+  const c = (consulta = { codigo, situacao: 'procurando', foto, inteiro });
   pintar();
   try {
     const r = await rpc('v2_por_codigo', { p_codigo: codigo });
@@ -142,9 +152,18 @@ async function fotoDoCupom(fonte) {
       codigo = codigoDoCupom(q.texto),
       [foto] = await jpegs({}, [GUARDAR]);
     if (r) {
+      if (r !== refazendo) return; // desistiu enquanto a foto era lida
+      if (codigo && codigo !== r.e.codigo) {
+        sinal.errado();
+        mensagem(`Este cupom é de outra encomenda (${codigo}). Fotografe o cupom ${r.e.codigo}.`, 'erro', {
+          chave: 'cupom',
+        });
+        return pintar();
+      }
       r.versao++;
       r.foto = foto;
       r.mini = URL.createObjectURL(foto);
+      r.semFoto = false;
       refazendo = null;
       await guardarFoto({ operacao: r.op, tipo: 'baixa', versao: r.versao, blob: foto, pronta: true });
       mensagem('Foto trocada.');
@@ -195,6 +214,8 @@ function confirmar(quem) {
       op,
       e: a.e,
       versao: 1,
+      conta: usuario(),
+      criada: Date.now(),
       situacao: 'salvando',
       pedido: { p_id: op, p_encomenda_id: a.e.id, p_retirada_por: quem },
     },
@@ -206,7 +227,7 @@ function confirmar(quem) {
       tipo: 'baixa',
       pedido: r.pedido,
       e: { id, codigo, nome, apartamento, bloco },
-      criada: Date.now(),
+      criada: r.criada,
     });
     try {
       r.foto = await foto;
@@ -231,7 +252,7 @@ async function enviar(r) {
   r.situacao = 'salvando';
   pintarRecentes();
   try {
-    const v = await gravar('v2_dar_baixa', r.pedido, () => {
+    const v = await gravar('v2_dar_baixa', { ...r.pedido, p_ha: haSegundos(r.criada) }, () => {
       r.lenta = true;
       pintarRecentes();
     });
@@ -253,6 +274,7 @@ function concluir(r, v) {
   r.lenta = false;
   if (v.situacao === 'baixada' || v.situacao === 'ja_gravada') {
     r.situacao = 'registrada';
+    r.em = Date.now();
     encerrarOperacao(r, true);
     sinal.certo();
   } else {
@@ -276,7 +298,7 @@ function reenviarDepois() {
 }
 async function reenviar() {
   clearTimeout(relogio);
-  for (const r of recentes.filter((x) => x.situacao === 'sem-resposta').reverse()) {
+  for (const r of recentes.filter((x) => x.situacao === 'sem-resposta' && x.conta === usuario()).reverse()) {
     await enviar(r);
     if (r.situacao === 'sem-resposta') break;
   }
@@ -289,8 +311,21 @@ addEventListener('online', () => {
 /** Página fechada antes da confirmação: manda de novo o que ficou guardado. */
 async function recuperar() {
   for (const o of await operacoesGuardadas())
-    if (o.tipo === 'baixa' && !recentes.some((r) => r.op === o.id))
-      recentes.push({ op: o.id, e: o.e, pedido: o.pedido, versao: 1, situacao: 'sem-resposta' });
+    if (o.tipo === 'baixa' && !recentes.some((r) => r.op === o.id)) {
+      const foto = await fotoGuardada(o.id);
+      recentes.push({
+        op: o.id,
+        e: o.e,
+        pedido: o.pedido,
+        versao: 1,
+        conta: usuario(),
+        criada: o.criada,
+        situacao: 'sem-resposta',
+        foto,
+        mini: foto && URL.createObjectURL(foto),
+        semFoto: !foto,
+      });
+    }
   if (recentes.length) reenviar();
 }
 
@@ -310,7 +345,6 @@ const recado = h('div.visor-recado'),
     icone('camera'),
     'Fotografar o cupom',
   );
-let luz = false;
 const lanterna = h(
   'button.lanterna',
   {
@@ -318,8 +352,8 @@ const lanterna = h(
     'aria-label': 'Lanterna',
     'aria-pressed': 'false',
     onclick: async () => {
-      luz = await visor.lanterna(!luz);
-      lanterna.setAttribute('aria-pressed', String(luz));
+      await visor.lanterna(!visor.luz);
+      pintarVisor();
     },
   },
   icone('bulb'),
@@ -382,7 +416,14 @@ const botaoFoto = h(
 const busca = campoBusca({
   rotulo: 'Apto, nome ou código',
   achar: (t) => buscarEncomendas(t, estado.pendentes),
-  escolher: (e) => comecar(e),
+  escolher: (e) => {
+    const { foto } = consulta?.situacao === 'foto-sem-qr' ? consulta : {}; // a foto sem QR legível já serve de comprovante
+    comecar(e, foto || null);
+    if (foto) {
+      atual.semQr = true;
+      pintarEntrega();
+    }
+  },
   item: (e) => [
     h('b', unidade(e)),
     h(
@@ -427,6 +468,7 @@ function pintarVisor() {
   mostrar(disparo, s === 'ligada' && manual);
   mostrar(legenda, s === 'ligada' && !manual && !atual && !consulta);
   mostrar(lanterna, s === 'ligada' && visor.temLanterna());
+  lanterna.setAttribute('aria-pressed', String(visor.luz));
   recado.replaceChildren(
     ...(s === 'ligada'
       ? []
@@ -605,7 +647,7 @@ function pintarEntrega() {
       h(
         'div.botoes',
         h('button.acao.sec', { type: 'button', onclick: cancelar }, 'Fechar'),
-        h('button.acao', { type: 'button', onclick: () => abrirCodigo(c.codigo, 'qr') }, 'Tentar de novo'),
+        h('button.acao', { type: 'button', onclick: () => abrirCodigo(c.codigo, c.foto, c.inteiro) }, 'Tentar de novo'),
       ),
     );
   if (c.situacao === 'nao-existe')
@@ -765,7 +807,6 @@ function pintarRecentes() {
 const refazer = (r) => {
   atual = consulta = null;
   refazendo = r;
-  r.semFoto = false;
   pintar();
   scrollTo({ top: 0 });
   if (usaCamera()) visor.ligar();

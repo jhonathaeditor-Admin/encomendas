@@ -24,7 +24,7 @@ button:disabled { cursor: default; }
 .miudo { font-size: 13px; color: var(--suave); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .miudo.destaque, .miudo.atencao, .miudo.bom { flex-wrap: nowrap; align-items: flex-start; }
 .miudo.destaque { color: var(--azul-tx); font-weight: 600; font-size: 14px; }
-.miudo.atencao { color: var(--amarelo-tx); font-weight: 600; }
+.miudo.atencao, .escolhido .atencao { color: var(--amarelo-tx); font-weight: 600; }
 .miudo.bom { color: var(--verde-tx); font-weight: 600; }
 .rotulo { font-size: 13px; font-weight: 600; color: var(--suave); }
 .so-leitor { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -98,12 +98,11 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; f
 .info { padding: 9px 12px; border: 0; border-radius: 12px; background: var(--azul-bg); color: var(--azul-tx); font-size: 14px; font-weight: 600; text-align: left; }
 .recente .info { flex-basis: 100%; min-height: 40px; }
 .codigo { padding: 5px 9px; border-radius: 9px; background: var(--pagina); font-size: 16px; font-weight: 700; letter-spacing: 1px; }
-#mensagens { position: fixed; left: 0; right: 0; bottom: 16px; z-index: 60; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0 12px; pointer-events: none; }
+#mensagens { position: fixed; left: 0; right: 0; bottom: calc(var(--barra, 0px) + 16px); z-index: 60; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0 12px; pointer-events: none; }
 .mensagem { display: flex; align-items: center; gap: 9px; max-width: 520px; min-height: 48px; padding: 8px 14px; border-radius: 12px; background: #141a26; color: #fff; font-size: 14px; font-weight: 500; box-shadow: 0 8px 24px rgba(0, 0, 0, .25); pointer-events: auto; animation: subir .18s ease; }
 .mensagem.ok { background: var(--verde-tx); }
 .mensagem.erro { background: var(--vermelho-tx); }
 .mensagem .link, .mensagem .fechar { color: #fff; text-decoration: underline; }
-.trabalhando ~ #mensagens, body[data-tela=receber] #mensagens { bottom: 84px; }
 @keyframes subir { from { opacity: 0; transform: translateY(8px); } }
 
 /* ---------- início ---------- */
@@ -122,6 +121,7 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; f
 .enviando { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 13px; background: var(--verde-bg); color: var(--verde-tx); }
 .enviando > div { flex: 1; display: flex; flex-direction: column; font-size: 13px; }
 .enviando b { font-size: 15px; }
+.enviando.parado { align-items: flex-start; background: var(--amarelo-bg); color: #5c3d00; }
 .opcao { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 64px; padding: 10px 14px; border: 1px solid var(--borda); border-radius: var(--raio); background: var(--surface); color: var(--texto); text-align: left; text-decoration: none; box-shadow: var(--sombra); }
 .opcao > .i:first-child { width: 26px; height: 26px; color: var(--azul); }
 .opcao > .i:last-child { color: var(--suave); }
@@ -215,7 +215,7 @@ dialog.janela::backdrop { background: rgba(15, 20, 30, .55); }
 .foto img { max-width: 100%; max-height: 72vh; border-radius: 10px; }
 
 /* ---------- entrada ---------- */
-#entrada { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 16px; overflow: auto; background: linear-gradient(135deg, var(--azul), var(--azul-2)); }
+#entrada { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 16px; border: 0; color: inherit; overflow: auto; background: linear-gradient(135deg, var(--azul), var(--azul-2)); }
 #entrada form { width: 100%; max-width: 360px; margin: auto; padding: 22px; gap: 6px; }
 #entrada .logo { align-self: center; width: 56px; height: 56px; border-radius: 16px; background: var(--azul-bg); color: var(--azul); font-size: 27px; }
 #entrada h2, #entrada .suave, #entrada-aviso { text-align: center; }

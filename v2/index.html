@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- Só carrega arquivos deste site e só conversa com o banco da Central. Para usar um projeto de teste, troque o endereço aqui, no preconnect e em config.js. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; media-src blob:; connect-src https://chxrxujvahnjwpzzmxdg.supabase.co; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; media-src blob:; connect-src 'self' https://chxrxujvahnjwpzzmxdg.supabase.co; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#1f6feb">
@@ -100,7 +100,7 @@
   </section>
 </main>
 
-<div id="entrada" hidden>
+<dialog id="entrada" aria-label="Entrar" hidden>
   <form class="cartao" autocomplete="on">
     <span class="logo"><svg class="i" aria-hidden="true"><use href="#i-package"/></svg></span>
     <h2>Central de Encomendas</h2>
@@ -112,7 +112,7 @@
     <button class="acao" type="submit"><svg class="i" aria-hidden="true"><use href="#i-login-2"/></svg>Entrar</button>
     <p id="entrada-aviso" role="alert"></p>
   </form>
-</div>
+</dialog>
 <noscript>Ative o JavaScript do navegador para usar a Central de Encomendas.</noscript>
 </body>
 </html>

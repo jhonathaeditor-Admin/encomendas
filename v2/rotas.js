@@ -9,9 +9,14 @@ export const rota = () => ({ nome: location.hash.slice(1) || 'inicio', dados: hi
 export function ir(nome, dados = null, { empilhar = false } = {}) {
   const atual = rota().nome,
     sobre = history.state?.sobre || 0;
-  if (nome === 'inicio' && sobre === 1) return history.back();
+  const doInicio = !!history.state?.doInicio; // a tela de baixo é o Início? (não é, se a página abriu por um atalho)
+  if (nome === 'inicio' && sobre === 1 && doInicio) return history.back();
   const nova = empilhar || atual === 'inicio';
-  history[nova ? 'pushState' : 'replaceState']({ dados, sobre: nova ? sobre + 1 : sobre }, '', '#' + nome);
+  history[nova ? 'pushState' : 'replaceState'](
+    { dados, sobre: nova ? sobre + 1 : sobre, doInicio: nova ? atual === 'inicio' : doInicio },
+    '',
+    '#' + nome,
+  );
   trocar();
 }
 /** Troca o que está guardado para a tela atual (o Voltar e o recarregar devolvem o mesmo filtro). */

@@ -2,19 +2,23 @@
 
 Página da portaria para receber encomendas, imprimir o cupom, avisar os moradores pelo WhatsApp e dar baixa na retirada.
 
-Existem duas versões ao mesmo tempo, usando **os mesmos dados**:
+Existem duas versões ao mesmo tempo, usando **os mesmos dados**, e uma demonstração com dados inventados:
 
 | | Endereço | Arquivos |
 |---|---|---|
 | Versão atual | `https://jhonathaeditor-admin.github.io/encomendas/` | `index.html` |
 | Versão 2 | `https://jhonathaeditor-admin.github.io/encomendas/v2/` | pasta `v2/` |
+| Demonstração | `https://jhonathaeditor-admin.github.io/encomendas/demonstracao/` | pasta `demonstracao/` |
 
-O que é feito em uma aparece na outra. Enquanto a versão 2 não for ligada no banco, a página dela só oferece voltar para a versão atual.
+O que é feito em uma versão aparece na outra. Enquanto a versão 2 não for ligada no banco, a página dela só oferece voltar para a versão atual.
+
+A demonstração abre as telas da versão 2 com um servidor de mentira: nada é gravado nem enviado. No PDA, os controles dela permitem usar a câmera e a impressora de verdade, para testar o aparelho antes de ligar qualquer coisa.
 
 ## O que tem em cada pasta
 
 - `v2/` é a versão nova. Não tem etapa de montagem: o navegador lê os arquivos como estão. As bibliotecas ficam em `v2/libs/`, com versão fixa.
 - `supabase/` tem a migração do banco, como desfazer e a função que envia os avisos. O passo a passo para ligar está em [supabase/LEIA-ME.md](supabase/LEIA-ME.md).
+- `demonstracao/` abre os arquivos de `v2/` como eles estão e só troca o servidor, a câmera e a impressora.
 - `testes/` tem os testes, o simulador e as medições, sempre com dados fictícios. Como usar está em [testes/LEIA-ME.md](testes/LEIA-ME.md).
 
 ## Cuidados ao mexer

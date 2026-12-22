@@ -55,6 +55,25 @@ test('Parar: o que falta volta para "Falta avisar"', async () => {
   assert.ok(sim.mensagens.length <= 1);
   await sim.sql(`update encomendas set status='notificada' where status='recebida'; select 1`);
 });
+test('Parar logo depois de avisar, com a rede lenta: uma resposta antiga não traz o envio de volta à tela', async () => {
+  await p.evaluate(() => document.querySelector('#mensagens').replaceChildren()); // a do teste anterior
+  for (let i = 0; i < 3; i++) await nova();
+  await ver();
+  sim.cfg.falhas = [{ rota: 'POST .*v2_abrir', modo: 'atrasar', ms: 1500, vezes: 1 }];
+  await cartao().getByRole('button', { name: 'Avisar moradores (3)' }).click();
+  await sim.espera(300);
+  await cartao().getByRole('button', { name: 'Parar' }).click();
+  await p.locator('.mensagem', { hasText: 'Parado.' }).waitFor();
+  for (let i = 0; i < 25; i++) {
+    assert.equal(await cartao().locator('.enviando').count(), 0, 'voltou a dizer que está enviando');
+    await sim.espera(100);
+  }
+  sim.cfg.falhas = [];
+  await cartao()
+    .getByRole('button', { name: /Avisar moradores \([23]\)/ })
+    .waitFor();
+  await sim.sql(`update encomendas set status='notificada' where status='recebida'; select 1`);
+});
 test('uma encomenda só, pelo sistema', async () => {
   const e = await nova();
   await ver();
@@ -113,6 +132,57 @@ test('função ainda não ligada no servidor: explica e não deixa nada preso na
     .waitFor();
   sim.cfg.semFuncoes = false;
   await sim.sql(`update encomendas set status='notificada' where status='recebida'; select 1`);
+});
+test('função que recusa a conta: explica, não prende a fila e não pede para entrar de novo', async () => {
+  await nova();
+  await ver();
+  await p.evaluate(() => document.querySelector('#mensagens').replaceChildren()); // a do teste anterior
+  sim.cfg.falhas = [{ rota: 'POST .*enviar-avisos', modo: 'erro', status: 401 }];
+  await cartao()
+    .getByRole('button', { name: /Avisar moradores/ })
+    .click();
+  await p.locator('.mensagem', { hasText: 'ainda não foi ligado no servidor' }).waitFor();
+  assert.equal(await p.locator('#entrada').isVisible(), false);
+  assert.equal(await T.numero(`select count(*) from avisos_fila where situacao='na_fila'`), 0);
+  sim.cfg.falhas = [];
+  await sim.sql(`update encomendas set status='notificada' where status='recebida'; select 1`);
+});
+test('resposta perdida ao avisar todos: o envio começa do mesmo jeito', async () => {
+  const e = await nova();
+  await ver();
+  await p.evaluate(() => document.querySelector('#mensagens').replaceChildren());
+  sim.mensagens.length = 0;
+  sim.cfg.falhas = [{ rota: 'POST .*v2_avisar', modo: 'perder-resposta', vezes: 1 }];
+  await cartao()
+    .getByRole('button', { name: /Avisar moradores/ })
+    .click();
+  await rapido();
+  await T.ate(() => sim.mensagens.some((m) => m.texto.includes(e.codigo)), 15000);
+  assert.equal(await p.locator('.mensagem', { hasText: 'Não há ninguém' }).count(), 0);
+  await T.ate(async () => (await T.valor(`select status from encomendas where id='${e.id}'`)) === 'notificada');
+  sim.cfg.falhas = [];
+});
+test('envio que parou no servidor: a tela diz que parou e deixa continuar', async () => {
+  const e = await nova();
+  await ver();
+  sim.cfg.falhas = [{ rota: 'POST .*enviar-avisos', modo: 'erro', status: 503 }];
+  await cartao()
+    .getByRole('button', { name: /Avisar moradores/ })
+    .click();
+  await cartao().locator('.enviando').waitFor();
+  await sim.sql(`update avisos_ritmo set proximo_em=now() - interval '2 minutes', trabalhador_ate=null; select 1`);
+  await T.ate(async () => {
+    await ver(); // a primeira pode pegar carona num pedido que já tinha saído
+    await sim.espera(250);
+    return cartao().locator('.parado', { hasText: 'O envio parou: falta 1 aviso' }).count();
+  });
+  sim.cfg.falhas = [];
+  sim.mensagens.length = 0;
+  await rapido();
+  await sim.sql(`update avisos_ritmo set proximo_em=now() - interval '2 minutes'; select 1`);
+  await cartao().getByRole('button', { name: 'Continuar' }).click();
+  await T.ate(() => sim.mensagens.some((m) => m.texto.includes(e.codigo)), 15000);
+  await T.ate(async () => (await T.valor(`select status from encomendas where id='${e.id}'`)) === 'notificada');
 });
 test('fora do horário: pergunta antes', async () => {
   await sim.sql(

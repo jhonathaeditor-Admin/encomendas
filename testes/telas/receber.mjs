@@ -189,6 +189,64 @@ test('"Trocar" vale: uma atualização automática não devolve o morador recusa
   assert.equal(await p.locator('#tela-receber .busca input').inputValue(), '10');
   await outra();
 });
+test('toque duplo num resultado da busca não confirma a caixa sozinho', async () => {
+  const x = await T.aparelho({ tela: 'receber', toqueDuplo: true }),
+    n = await T.numero('select count(*) from encomendas');
+  await x.locator('#tela-receber .disparo').waitFor();
+  await x.fill('#tela-receber .busca input', '10');
+  const alvo = await x.evaluate(async () => {
+    const r = [...document.querySelectorAll('#tela-receber .resultado')];
+    for (const b of r) {
+      b.scrollIntoView({ block: 'end' });
+      const c = b.getBoundingClientRect();
+      if (c.top > innerHeight - 70) return { x: c.x + c.width / 2, y: c.y + c.height / 2 };
+    }
+    r.at(-1).scrollIntoView({ block: 'end' });
+    const c = r.at(-1).getBoundingClientRect();
+    return { x: c.x + c.width / 2, y: c.y + c.height / 2 };
+  });
+  await x.touchscreen.tap(alvo.x, alvo.y);
+  await x.locator('#tela-receber .escolhido').waitFor();
+  await x.waitForTimeout(120);
+  await x.touchscreen.tap(alvo.x, alvo.y);
+  await x.waitForTimeout(700);
+  assert.equal(await T.numero('select count(*) from encomendas'), n, 'o segundo toque confirmou');
+  await x.locator('#tela-receber .barra .acao.grande').click();
+  await T.ate(async () => (await T.numero('select count(*) from encomendas')) === n + 1);
+  await x.context().close();
+});
+test('tecla de busca do PDA com vários resultados: mostra a lista em vez de escolher o primeiro', async () => {
+  await T.limpo(p);
+  await p.fill('#tela-receber .busca input', '10');
+  await p.press('#tela-receber .busca input', 'Enter');
+  assert.equal(await p.locator('#tela-receber .escolhido').count(), 0);
+  assert.ok((await p.locator('#tela-receber .busca .resultado').count()) > 1);
+  await p.fill('#tela-receber .busca input', '');
+});
+test('nome parecido vem marcado para conferir; nome igual, não', async () => {
+  const [a] = L.filter((c) => c.tipo === 'completa' && c.morador.nome.split(' ')[1]?.length >= 5).slice(-1),
+    [um, ...resto] = a.ia.nome.split(' ');
+  await T.fotografar(p, { ...a.ia, rastreio: 'PRC1', nome: [um, resto[0].slice(0, -1), ...resto.slice(1)].join(' ') });
+  await p.locator('#tela-receber .escolhido', { hasText: 'Parecido com a etiqueta. Confira o nome.' }).waitFor();
+  await p.getByRole('button', { name: 'Outra foto' }).click();
+  await T.fotografar(p, { ...a.ia, rastreio: 'PRC2' });
+  await p.locator('#tela-receber .escolhido', { hasText: 'Igual à etiqueta. Confira.' }).waitFor();
+  await p.getByRole('button', { name: 'Outra foto' }).click();
+});
+test('detalhes abertos enquanto a leitura termina: os campos mostram o que vai ser gravado', async () => {
+  const [a] = L.filter((c) => c.tipo === 'completa').slice(-2);
+  await T.fotografar(
+    p,
+    { dados: { ...a.ia, transportadora: 'Correios', rastreio: 'DET123456' }, ms: 1200 },
+    { esperar: false },
+  );
+  await p.getByRole('button', { name: 'Preencher' }).click();
+  await p.getByLabel('Peso').fill('2,5');
+  await T.ate(async () => (await p.getByLabel('Código de rastreio').inputValue()) === 'DET123456');
+  assert.equal(await p.locator('#tela-receber .chip[aria-pressed=true]').innerText(), 'Correios');
+  assert.equal(await p.getByLabel('Peso').inputValue(), '2,5');
+  await p.getByRole('button', { name: 'Outra foto' }).click();
+});
 test('no computador: escolher a foto da etiqueta e apertar Enter', async () => {
   const c = caixa('completa', 10),
     pc = await T.aparelho({ perfil: PC, tela: 'receber' });

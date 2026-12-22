@@ -1,6 +1,7 @@
 // Gaveta do aparelho (IndexedDB): fotos esperando envio e gravações ainda sem confirmação. Sobrevive a fechar a página.
 // Só ficam aqui até o servidor confirmar; cada foto é apagada do aparelho assim que sobe.
-import { rpc, enviarFoto, semResposta, temSessao } from './servidor.js';
+import { rpc, enviarFoto, temSessao, usuario } from './servidor.js';
+import { mensagem } from './tela.js';
 
 let base;
 const abrir = () =>
@@ -27,9 +28,14 @@ async function na(loja, modo, fn) {
 }
 
 // ---------- gravações sem confirmação ----------
-export const guardarOperacao = (o) => na('operacoes', 'readwrite', (l) => l.put(o)).catch(() => {}); // sem gaveta (aba anônima), segue só na memória
+export const guardarOperacao = (o) =>
+  na('operacoes', 'readwrite', (l) => l.put({ ...o, conta: usuario() })).catch(() => {}); // sem gaveta (aba anônima), segue só na memória
 const esquecerOperacao = (id) => na('operacoes', 'readwrite', (l) => l.delete(id)).catch(() => {});
-export const operacoesGuardadas = () => na('operacoes', 'readonly', (l) => l.getAll()).catch(() => []);
+/** As que esta conta deixou: quem termina uma gravação é sempre quem começou. */
+export const operacoesGuardadas = async () =>
+  (await na('operacoes', 'readonly', (l) => l.getAll()).catch(() => [])).filter(
+    (o) => !o.conta || o.conta === usuario(),
+  );
 
 // ---------- fila de fotos ----------
 // pronta = o servidor já confirmou a operação; antes disso a foto só espera.
@@ -39,18 +45,26 @@ export const ouvirFotos = (fn) => {
   ouvintes.add(fn);
 };
 let faltam = 0,
-  atrasadas = 0;
+  atrasadas = 0,
+  avisado = false;
 export const fotosNaFila = () => faltam; // atrasadas = as que não subiram logo: só essas viram aviso na tela
 export const fotosAtrasadas = () => atrasadas;
+export const fotosSoNaMemoria = () => memoria.size;
 async function todas() {
-  const v = await na('fotos', 'readonly', (l) => l.getAll()).catch(() => []),
-    k = new Set(v.map((f) => f.chave));
-  return [...v, ...[...memoria.values()].filter((f) => !k.has(f.chave))].sort((a, b) => a.criada - b.criada);
+  const v = await na('fotos', 'readonly', (l) => l.getAll()).catch(() => []); // o que está na memória é mais novo que o da gaveta
+  return [...v.filter((f) => !memoria.has(f.chave)), ...memoria.values()].sort((a, b) => a.criada - b.criada);
 }
 async function contar() {
   const v = (await todas()).filter((f) => f.pronta);
+  const tarde = v.filter((f) => falhas || Date.now() - f.criada > 12_000);
   faltam = v.length;
-  atrasadas = v.filter((f) => falhas || Date.now() - f.criada > 12_000).length;
+  atrasadas = tarde.length;
+  const risco = tarde.some((f) => memoria.has(f.chave));
+  if (risco && !avisado)
+    mensagem('Este aparelho não conseguiu guardar as fotos. Não feche esta página até elas subirem.', 'aviso', {
+      chave: 'espaco',
+    });
+  avisado = risco;
   ouvintes.forEach((fn) => fn());
 }
 const pasta = (tipo) => (tipo === 'baixa' ? 'retirada' : 'recebimento');
@@ -61,7 +75,7 @@ export async function guardarFoto({ operacao, tipo, versao = 1, blob, pronta = f
   try {
     await na('fotos', 'readwrite', (l) => l.put(f));
   } catch {
-    memoria.set(f.chave, f);
+    memoria.set(f.chave, f); // aparelho sem espaço ou aba anônima
   }
   if (pronta) {
     await contar();
@@ -69,6 +83,8 @@ export async function guardarFoto({ operacao, tipo, versao = 1, blob, pronta = f
     setTimeout(contar, 13_000);
   }
 }
+/** A foto que ficou no aparelho para uma operação ainda sem confirmação. */
+export const fotoGuardada = async (operacao) => (await todas()).find((f) => f.operacao === operacao)?.blob || null;
 /** A operação foi confirmada: a foto dela pode subir. */
 async function liberarFoto(operacao) {
   for (const f of await todas())
@@ -113,7 +129,9 @@ export async function enviarFotos() {
     if (trava === null) return;
     const tentadas = new Set();
     let f;
-    while (!falhou && (f = (await todas()).find((x) => x.pronta && !tentadas.has(x.chave)))) {
+    const proxima = async () =>
+      (await todas()).filter((x) => x.pronta && !tentadas.has(x.chave)).sort((a, b) => a.tentativas - b.tentativas)[0]; // a que falha sempre não segura as outras
+    while (!falhou && (f = await proxima())) {
       tentadas.add(f.chave);
       try {
         await enviarFoto(`${pasta(f.tipo)}/${f.operacao}${f.versao > 1 ? '-' + f.versao : ''}.jpg`, f.blob);
@@ -123,8 +141,11 @@ export async function enviarFotos() {
         await contar();
         subiram.forEach((fn) => fn(f));
       } catch (e) {
-        falhou = e.tipo === 'sessao' || semResposta(e);
-      } // sem rede, nem tenta as outras agora
+        falhou = e.tipo === 'sessao' || e.tipo === 'rede'; // sem rede, nem tenta as outras agora
+        f.tentativas++;
+        if (memoria.has(f.chave)) memoria.set(f.chave, f);
+        else await na('fotos', 'readwrite', (l) => l.put(f)).catch(() => {});
+      }
     }
   };
   try {

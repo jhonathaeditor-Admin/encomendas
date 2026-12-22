@@ -12,7 +12,8 @@ export const estado = {
   avisos: {},
   falha: null,
 };
-let marca = null,
+let avisosEm = 0,
+  marca = null,
   desde = null,
   moradorPorId = new Map(),
   emAndamento = null;
@@ -39,10 +40,10 @@ function receberCarga(r, inicio) {
   acertarRelogio(r.agora);
   desde = r.agora;
   estado.falha = null;
-  estado.avisos = r.avisos || estado.avisos;
+  if (r.avisos && inicio >= avisosEm) estado.avisos = r.avisos; // um pedido que saiu antes do "Parar" não traz o envio de volta
+  estado.papel = r.papel || estado.papel; // pode ter entrado outra conta neste aparelho
   if (r.igual) return true;
   marca = r.marca;
-  estado.papel = r.papel;
   estado.contagens = r.contagens;
   if (r.mexidas) {
     const saem = new Set(r.mexidas);
@@ -65,8 +66,9 @@ function receberCarga(r, inicio) {
   return confere;
 }
 
-/** Busca o que mudou. Chamadas ao mesmo tempo viram uma só. */
+/** Busca o que mudou. Chamadas ao mesmo tempo viram uma só; com `tudo`, nunca vale um pedido que saiu antes da gravação que acabou de acontecer. */
 export function atualizar({ tudo = false } = {}) {
+  if (tudo && emAndamento) return emAndamento.catch(() => {}).then(() => atualizar({ tudo }));
   return (emAndamento ??= (async () => {
     const inicio = performance.now();
     try {
@@ -103,6 +105,7 @@ export function mudou(e) {
 export function avisosMudaram(a) {
   if (a) {
     estado.avisos = a;
+    avisosEm = performance.now();
     contar();
   }
 }
