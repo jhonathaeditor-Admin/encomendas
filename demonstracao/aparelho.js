@@ -17,6 +17,10 @@
     );
     const perguntar = matchMedia.bind(window);
     window.matchMedia = (q) => (q === '(pointer: coarse)' ? { matches: true } : perguntar(q));
+    // no Android a barra de rolagem não ocupa espaço; no computador ela apertaria a tela
+    const semBarra = document.createElement('style');
+    semBarra.textContent = 'html { scrollbar-width: none; } html::-webkit-scrollbar { display: none; }';
+    document.head.append(semBarra);
   }
 
   // ---------- gavetas só da demonstração ----------
