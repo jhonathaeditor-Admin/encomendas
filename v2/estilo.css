@@ -237,6 +237,7 @@ dialog.janela::backdrop { background: rgba(15, 20, 30, .55); }
 @media (max-height: 420px) and (max-width: 480px) { /* teclado aberto no PDA; deitado ou com zoom, a tela é larga e o menu fica */
   header, nav, .tira, .faixa, .barra.sem-morador, .visor:not(.baixo), #tela-receber .visor { display: none; }
   main { padding-top: 8px; }
+  html { scroll-padding-top: 8px; }
 }
 @media (min-width: 600px) {
   .largo { display: flex; }

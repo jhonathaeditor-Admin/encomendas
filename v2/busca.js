@@ -92,6 +92,7 @@ export function campoBusca({ rotulo, achar, item, escolher, vazio, limite = 30, 
         ? [h('p.nada', `Mais ${plural(todos.length - limite, 'resultado', 'resultados')}. Digite mais para achar.`)]
         : []),
     );
+    if (toque && itens.length && innerHeight < 420) raiz.scrollIntoView({ block: 'start' }); // teclado aberto: os resultados ocupam o espaço que sobrou
     if (!toque && itens.length) campo.setAttribute('aria-activedescendant', `${id}-${foco}`);
     else campo.removeAttribute('aria-activedescendant');
   }

@@ -147,6 +147,7 @@
     v.fillStyle = '#6f5c47';
     for (let i = 0; i < 12; i++) v.fillRect(0, i * 160, 1080, 4);
     if (!figura) return;
+    if (JSON.parse(chave).tipo === 'etiqueta') return v.drawImage(figura, 140, 535, 800, 1040); // no enquadramento em que o nome fica acima do botão
     const e = Math.min(980 / figura.width, 1500 / figura.height);
     v.drawImage(
       figura,

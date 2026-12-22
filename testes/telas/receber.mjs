@@ -230,6 +230,22 @@ test('a leitura chega enquanto o porteiro procura à mão: a lista não sai do l
   await p.locator('#tela-receber .escolhido', { hasText: c.morador.nome }).waitFor();
   await p.getByRole('button', { name: 'Outra foto' }).click();
 });
+test('teclado aberto depois de uma etiqueta ilegível: pelo menos quatro resultados à vista', async () => {
+  await T.fotografar(p, { nome: '', apartamento: '', bloco: '', transportadora: '', rastreio: '' });
+  await p.setViewportSize({ width: 360, height: 330 });
+  await p.fill('#tela-receber .busca input', '10');
+  await p.waitForTimeout(150);
+  const visiveis = await p
+    .locator('#tela-receber .busca .resultado')
+    .evaluateAll(
+      (l) =>
+        l.filter((b) => b.getBoundingClientRect().top >= 0 && b.getBoundingClientRect().bottom <= innerHeight).length,
+    );
+  assert.ok(visiveis >= 4, `só ${visiveis} à vista`);
+  await p.setViewportSize({ width: 360, height: 592 });
+  await p.fill('#tela-receber .busca input', '');
+  await p.getByRole('button', { name: 'Outra foto' }).click();
+});
 test('toque que já estava a caminho quando a tela mudou sozinha não vale; o seguinte vale', async () => {
   const x = await T.aparelho({ toqueDuplo: true }),
     alvo = x.locator('.tarefa.azul'),
