@@ -44,6 +44,7 @@ export async function montar(nome, { modelo = process.env.MODELO || 'depois' } =
     tela = 'inicio',
     cpu = 1,
     toqueDuplo = false,
+    endereco = `https://${SITE}/encomendas/v2/`,
   } = {}) {
     const ctx = await nav.newContext({
       viewport: perfil.viewport,
@@ -77,7 +78,7 @@ export async function montar(nome, { modelo = process.env.MODELO || 'depois' } =
     p.on('console', (m) => {
       if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) p.recados.push(m.text());
     });
-    await p.goto(`https://${SITE}/encomendas/v2/`);
+    await p.goto(endereco);
     if (quem) {
       await entrar(p, quem);
       if (tela !== 'inicio') await ir(p, tela);
