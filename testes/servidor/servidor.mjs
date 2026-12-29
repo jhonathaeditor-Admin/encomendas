@@ -14,6 +14,7 @@ import { montarSql, montarRpc, esquecerFuncoes, situacaoHttp } from './rest.mjs'
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const SITE = 'jhonathaeditor-admin.github.io',
+  CURTO = 'spaziomontero.github.io', // a pasta v2 publicada sozinha, na raiz de outro endereço
   API = 'chxrxujvahnjwpzzmxdg.supabase.co';
 const SEGREDO = 'segredo-somente-do-teste-local',
   CHAVE_SERVICO = 'chave-de-servico-do-teste',
@@ -83,7 +84,7 @@ export async function iniciar({
         '-subj',
         '/CN=teste-local',
         '-addext',
-        `subjectAltName=DNS:${SITE},DNS:${API},DNS:cdn.jsdelivr.net,DNS:localhost`,
+        `subjectAltName=DNS:${SITE},DNS:${CURTO},DNS:${API},DNS:cdn.jsdelivr.net,DNS:localhost`,
         '-keyout',
         path.join(certificado, 'k.pem'),
         '-out',
@@ -339,6 +340,10 @@ export async function iniciar({
         tr = (s) =>
           s.replace('await FAZ[faz](d, ', 'await devagar(faz, d, ') +
           `\nasync function devagar(faz, d, aoSair) { let t = performance.now(); const gastar = () => { const fim = performance.now() + (performance.now() - t) * ${cfg.trabalhador - 1}; while (performance.now() < fim); t = performance.now(); }; const r = await FAZ[faz](d, (...x) => { gastar(); aoSair(...x); }); gastar(); return r; }`;
+    } else if (host === CURTO) {
+      const pasta = path.join(RAIZ, 'v2/');
+      a = path.join(pasta, decodeURIComponent(p.slice(1)) || 'index.html');
+      if (!a.startsWith(pasta)) return null;
     } else if (BIBS[p]) {
       a = path.join(bibliotecas, BIBS[p]);
       if (p.includes('qrcode')) tr = (s) => s.replace(/export default qrcode;.*\s*$/, '');
@@ -359,7 +364,7 @@ export async function iniciar({
         b,
         gz: /woff2|png|jpg/.test(ext) ? null : zlib.gzipSync(b),
         etag: `"${crypto.createHash('md5').update(b).digest('hex').slice(0, 12)}"`,
-        idade: host === SITE ? 600 : 604800,
+        idade: [SITE, CURTO].includes(host) ? 600 : 604800,
       };
     cacheArq.set(ch, x);
     return x;

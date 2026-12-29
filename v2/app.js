@@ -6,6 +6,7 @@ import { ligarFila, ouvirFotos, fotosNaFila, fotosAtrasadas, fotosSoNaMemoria, o
 import { quandoTrocar, rota, ir } from './rotas.js';
 import { acordarEnvio, andamento } from './avisar.js';
 import { aquecer } from './camera.js';
+import { VERSAO_ANTIGA } from './config.js';
 import inicio from './inicio.js';
 import receber from './receber.js';
 import baixa from './baixa.js';
@@ -95,6 +96,8 @@ document.addEventListener('click', (e) => {
   else scrollTo({ top: 0, behavior: 'smooth' });
 });
 
+/** Aberta pelo ícone da tela inicial: sem barra de endereço, também some o botão de recarregar do navegador. */
+const peloIcone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 function telaMais() {
   const opcao = (nome, ic, titulo, texto) =>
     h('a.opcao', { href: '#' + nome }, icone(ic), h('span', h('b', titulo), h('small', texto)), icone('chevron-right'));
@@ -106,11 +109,28 @@ function telaMais() {
     opcao('relatorios', 'chart-bar', 'Relatórios', 'Filtrar por período e baixar planilha'),
     h(
       'a.opcao',
-      { href: '../' },
+      { href: VERSAO_ANTIGA },
       icone('arrow-back-up'),
       h('span', h('b', 'Versão antiga'), h('small', 'Os dados são os mesmos nas duas')),
       icone('chevron-right'),
     ),
+    ...(peloIcone
+      ? [
+          h(
+            'button.opcao',
+            {
+              type: 'button',
+              onclick: (e) => {
+                e.currentTarget.disabled = true;
+                recarregarTudo();
+              },
+            },
+            icone('refresh'),
+            h('span', h('b', 'Atualizar'), h('small', 'Busca a versão mais nova da Central')),
+            icone('chevron-right'),
+          ),
+        ]
+      : []),
     h(
       'button.opcao',
       { type: 'button', onclick: tentarSair },
@@ -185,7 +205,7 @@ function impedido(e) {
       h('p', e.message),
       h(
         'div.botoes',
-        h('a.acao.sec', { href: '../' }, 'Usar a versão antiga'),
+        h('a.acao.sec', { href: VERSAO_ANTIGA }, 'Usar a versão antiga'),
         h(
           'button.acao',
           { type: 'button', onclick: () => (e.tipo === 'acesso' ? tentarSair() : location.reload()) },

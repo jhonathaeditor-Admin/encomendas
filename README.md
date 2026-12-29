@@ -7,7 +7,8 @@ Existem duas versões ao mesmo tempo, usando **os mesmos dados**, e uma demonstr
 | | Endereço | Arquivos |
 |---|---|---|
 | Versão atual | `https://jhonathaeditor-admin.github.io/encomendas/` | `index.html` |
-| Versão 2 | `https://jhonathaeditor-admin.github.io/encomendas/v2/` | pasta `v2/` |
+| Versão 2 | `https://spaziomontero.github.io/` | cópia da pasta `v2/`, feita pelo `publicar.sh` |
+| Versão 2, endereço antigo | `https://jhonathaeditor-admin.github.io/encomendas/v2/` | pasta `v2/` |
 | Demonstração | `https://jhonathaeditor-admin.github.io/encomendas/demonstracao/` | pasta `demonstracao/` |
 
 O que é feito em uma versão aparece na outra. Enquanto a versão 2 não for ligada no banco, a página dela só oferece voltar para a versão atual.
@@ -27,4 +28,5 @@ A demonstração abre as telas da versão 2 com um servidor de mentira: nada é 
 - **Banco compartilhado.** A versão atual e a versão 2 gravam nas mesmas tabelas. Mudança no banco só pode acrescentar; nada de renomear, apagar ou criar regra que recuse o que a versão atual grava.
 - **Gravação com número de operação.** Toda gravação da versão 2 leva um número criado no aparelho. É ele que permite repetir um pedido sem resposta sem registrar a caixa ou a baixa duas vezes. Quem criar uma gravação nova deve seguir o mesmo caminho (`gravar` em `v2/servidor.js` e a tabela `operacoes`).
 - **Credenciais.** Nenhuma senha ou chave secreta entra neste repositório, que é público. A chave que aparece em `v2/config.js` é a pública do projeto. As secretas ficam nos segredos das funções, no painel do Supabase.
+- **Dois endereços, uma versão.** Depois de juntar uma mudança na `main`, rode `./publicar.sh <pasta do outro repositório>` e envie. O login, as fotos por enviar e o ícone da tela inicial são de cada endereço: quem troca de endereço entra de novo.
 - **Formato do código.** `prettier --print-width 120 --single-quote` para `.js`, `.mjs` e `.ts`.

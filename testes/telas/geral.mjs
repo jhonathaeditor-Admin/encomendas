@@ -391,5 +391,32 @@ test('Sair funciona sem internet, só neste aparelho, e não deixa dados de mora
   await T.pronta(outro);
   semErros(assert, outro);
 });
+test('pelo ícone, como aplicativo: manifesto aceito pelo navegador, e Mais ganha o Atualizar que some com a barra', async () => {
+  const x = await T.aparelho(),
+    c = await x.context().newCDPSession(x),
+    m = await c.send('Page.getAppManifest'),
+    { installabilityErrors: e } = await c.send('Page.getInstallabilityErrors');
+  assert.match(m.url, /\/v2\/manifest\.webmanifest$/);
+  assert.deepEqual(m.errors, []);
+  assert.deepEqual(
+    e.map((i) => i.errorId).filter((i) => !/service-worker|incognito/.test(i)),
+    [],
+  );
+  await T.ir(x, 'mais');
+  await x.getByRole('link', { name: /Versão antiga/ }).waitFor();
+  assert.equal(await x.getByRole('button', { name: /Atualizar/ }).count(), 0, 'no navegador já existe o recarregar');
+  await x.addInitScript(() => {
+    const perguntar = matchMedia.bind(window); // o navegador do teste não sabe imitar a abertura pelo ícone
+    window.matchMedia = (q) => (q === '(display-mode: standalone)' ? { matches: true } : perguntar(q));
+  });
+  await x.reload();
+  await T.pronta(x);
+  await x.evaluate(() => (window.antesDeAtualizar = true));
+  await x.getByRole('button', { name: /Atualizar/ }).click();
+  await x.waitForFunction(() => !window.antesDeAtualizar && document.readyState === 'complete');
+  await T.pronta(x); // continua dentro, sem pedir a senha de novo
+  semErros(assert, x);
+  await x.context().close();
+});
 test('nenhum erro na página nem no console', () => semErros(assert, p));
 test.after(T.fechar);

@@ -74,7 +74,12 @@ test('nada carregado de outro site; política de conteúdo fechada', () => {
   for (const m of h.matchAll(/(?:src|href)="(https?:[^"]+)"/g)) assert.match(m[1], /\.supabase\.co$/);
   for (const f of js)
     for (const m of semComentario(ler(f)).matchAll(/https?:\/\/[^\s'"`)]+/g))
-      assert.match(m[0], /\.supabase\.co|wa\.me|w3\.org/, `${f}: ${m[0]}`);
+      // só links: o banco, o WhatsApp e a versão antiga da própria Central
+      assert.match(
+        m[0],
+        /\.supabase\.co|wa\.me|w3\.org|^https:\/\/jhonathaeditor-admin\.github\.io\/encomendas\/$/,
+        `${f}: ${m[0]}`,
+      );
 });
 test('nenhum segredo no código da página', () => {
   for (const f of [...js, 'index.html'])

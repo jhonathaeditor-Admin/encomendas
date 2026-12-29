@@ -3,7 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { montar, semErros, PDA, PC } from './apoio.mjs';
-import { novaPagina } from '../navegador.mjs';
+import { novaPagina, SITE } from '../navegador.mjs';
+import { CURTO } from '../servidor/servidor.mjs';
 import { instalarCamera } from '../medir/camera.mjs';
 import * as A from '../medir/antes.mjs';
 const T = await montar('juntas'),
@@ -254,6 +255,33 @@ test('Gestão na página atual: edita morador, exclui encomenda da nova e a vers
   await novaGestao.fill('#tela-encomendas .busca input', codigo);
   await sim.espera(500);
   assert.equal(await novaGestao.locator('#tela-encomendas .item', { hasText: codigo }).count(), 0);
+});
+test('publicada sozinha em outro endereço, na raiz: entra, recebe, dá baixa e ainda leva para a versão antiga', async () => {
+  const x = await T.aparelho({ endereco: `https://${CURTO}/`, tela: 'receber' });
+  assert.equal(await x.evaluate(() => location.origin + location.pathname), `https://${CURTO}/`);
+  await T.fotografar(x, L[6].ia);
+  const codigo = await T.confirmar(x),
+    e = await ver(codigo);
+  assert.equal(e.morador_id, L[6].morador.id);
+  await T.ate(() => x.impressoes.length === 1);
+  await T.ate(async () => (await ver(codigo)).foto_url);
+  assert.match(await (await itemNovo(nova, codigo)).innerText(), new RegExp(L[6].morador.nome));
+  const [f] = await T.fotosDosCupons([e.id]);
+  await T.ir(x, 'baixa');
+  await T.mostrarFoto(x, f);
+  await x.locator('#tela-baixa .entrega').waitFor();
+  await x.getByRole('button', { name: 'O próprio morador' }).click();
+  await T.ate(async () => (await ver(codigo)).comprovante);
+  for (const t of ['encomendas', 'avisos', 'moradores', 'relatorios', 'mais']) {
+    await T.ir(x, t);
+    await x.waitForFunction((n) => document.body.dataset.tela === n, t);
+  }
+  assert.equal(
+    await x.getByRole('link', { name: /Versão antiga/ }).evaluate((l) => l.href),
+    `https://${SITE}/encomendas/`,
+  );
+  semErros(assert, x);
+  await x.context().close();
 });
 test('os números do Início são iguais nas duas', async () => {
   await velha.evaluate(async () => {

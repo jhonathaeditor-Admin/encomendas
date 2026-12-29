@@ -37,9 +37,14 @@ Nenhuma mensagem sai sozinha por causa deste passo. As mensagens só saem quando
 
 ## 4. Página
 
-Abra `https://jhonathaeditor-admin.github.io/encomendas/v2/` e entre com a mesma conta de sempre. Até o passo 2, essa página só dizia que a versão nova ainda não tinha sido ligada.
+Abra `https://spaziomontero.github.io/` e entre com a mesma conta de sempre. Até o passo 2, essa página só dizia que a versão nova ainda não tinha sido ligada.
 
 A página é publicada quando a pasta `v2/` entra na ramificação principal do repositório, e leva um ou dois minutos para aparecer. Isso pode ser feito antes de tudo, sem risco.
+
+## 5. PDA
+
+1. **Impressão direta.** No aplicativo RawBT, em **Settings**, marque **Start printing automatically on the default printer** e confira a impressora escolhida em **Your printers**. Sem isso, o RawBT pergunta a impressora a cada cupom.
+2. **Ícone.** No Chrome, com a Central aberta, toque nos três pontinhos e em **Adicionar à tela inicial**. Pelo ícone ela abre sem a barra de endereço, e o recarregar fica em **Mais**, **Atualizar**.
 
 # Voltar atrás
 
