@@ -5,10 +5,10 @@ import { ir } from './rotas.js';
 import { cartaoAvisos } from './avisar.js';
 
 const NUMEROS = [
-  // [filtro em Encomendas, texto, ícone, cor, conta]
+  // [filtro em Encomendas, texto, ícone, cor (as mesmas da página atual), conta]
   ['pendentes', 'Pendentes', 'package', '', () => estado.pendentes.length],
-  ['falta_avisar', 'Falta avisar', 'bell', '', () => estado.pendentes.filter(falta.avisar).length],
-  ['avisado', 'Já avisadas', 'bell-ringing', '', () => estado.pendentes.filter((e) => !falta.avisar(e)).length],
+  ['falta_avisar', 'Falta avisar', 'bell', 'vermelho', () => estado.pendentes.filter(falta.avisar).length],
+  ['avisado', 'Já avisadas', 'bell-ringing', 'azul', () => estado.pendentes.filter((e) => !falta.avisar(e)).length],
   [
     'atrasadas',
     'Há mais de 7 dias',
@@ -16,8 +16,8 @@ const NUMEROS = [
     'vermelho',
     () => estado.pendentes.filter(falta.retirarHa7).length,
   ],
-  ['recebidas_hoje', 'Recebidas hoje', 'inbox', '', () => estado.contagens.recebidas_hoje],
-  ['retiradas_hoje', 'Retiradas hoje', 'circle-check', '', () => estado.contagens.retiradas_hoje],
+  ['recebidas_hoje', 'Recebidas hoje', 'inbox', 'azul', () => estado.contagens.recebidas_hoje],
+  ['retiradas_hoje', 'Retiradas hoje', 'circle-check', 'verde', () => estado.contagens.retiradas_hoje],
   ['recebidas_mes', 'Recebidas no mês', 'calendar', '', () => estado.contagens.recebidas_mes],
 ];
 const SO_SE_HOUVER = [
@@ -28,9 +28,10 @@ const avisos = cartaoAvisos(),
   numeros = h('div.numeros'),
   data = h('p.suave');
 const numero = ([filtro, texto, ic, cor, conta]) => {
-  const n = estado.pronto ? conta() : null;
+  const n = estado.pronto ? conta() : null,
+    alerta = cor === 'vermelho'; // zero não é problema: só fica vermelho quando há o que resolver
   return h(
-    'button.numero' + (cor && n ? '.' + cor : ''),
+    'button.numero' + (cor && (n || !alerta) ? '.' + cor : ''),
     { type: 'button', dados: { filtro }, onclick: () => ir('encomendas', { filtro, limpa: true }) },
     h('b', n == null ? '…' : n.toLocaleString('pt-BR')),
     h('span', icone(ic), texto),

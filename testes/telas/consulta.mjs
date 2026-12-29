@@ -112,7 +112,7 @@ test('encomenda antiga: comprovante e histórico continuam abrindo; foto que sum
   await p.locator('dialog[open] .foto', { hasText: 'Não encontrei esta foto' }).waitFor();
   await p.getByLabel('Fechar', { exact: true }).click();
   await sim.sql(
-    `insert into storage.objects(bucket_id,name) select 'comprovantes', foto_retirada_url from encomendas where foto_retirada_url is not null and retirada_em>now()-interval '3 days' on conflict do nothing; select 1`,
+    `insert into storage.objects(bucket_id,name) select 'comprovantes', foto_retirada_url from encomendas where foto_retirada_url is not null and retirada_em>(select max(retirada_em) from encomendas)-interval '3 days' on conflict do nothing; select 1`,
   );
   await T.ate(async () => (await itens(p).count()) >= 30);
   const alvo = await abrir(0);

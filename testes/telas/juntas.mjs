@@ -273,6 +273,17 @@ test('os números do Início são iguais nas duas', async () => {
   ];
   for (const [x, y] of pares)
     assert.ok(de(a, x) >= 0 && de(a, x) === de(b, y), `${x}: ${de(a, x)} e ${de(b, y)}\n${a}\n---\n${b}`);
+  const cores = (p, sel) =>
+      p.locator(sel).evaluateAll((l) => l.map((x) => [+x.textContent.replace(/\D/g, ''), getComputedStyle(x).color])),
+    daAtual = await cores(velha, '#inicio-metrics .n'),
+    daNova = await cores(nova, '#tela-inicio .numero b'),
+    VERMELHO = 'rgb(226, 75, 74)';
+  assert.equal(new Set(daAtual.map((x) => x[1])).size, 4, 'a página atual usa quatro cores nos números');
+  daAtual.forEach(([, cor], i) => {
+    const [n, minha] = daNova[i];
+    if (n || cor !== VERMELHO) assert.equal(minha, cor, `cor do número ${i + 1}`);
+    else assert.notEqual(minha, VERMELHO, 'zero não é alerta'); // única diferença de propósito
+  });
 });
 test('nenhum erro nas quatro telas', () => {
   semErros(assert, nova, novaGestao);
