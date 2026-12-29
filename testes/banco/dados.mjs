@@ -268,6 +268,10 @@ insert into public.perfis (id,papel,nome) values
   p.push(
     `copy public.notificacoes (encomenda_id,morador_id,telefone_destino,enviada_em,created_at,status_envio) from stdin;\n${d.avisos.map((l) => [...l, l[3], 'enviada'].map(c).join('\t')).join('\n')}\n\\.`,
   );
+  // cadastro feito há tempos: logo depois de criar o banco, a página não pode achar que os moradores acabaram de mudar
+  p.push(
+    `update public.moradores set created_at = now() - interval '120 days', updated_at = now() - interval '30 days';`,
+  );
   p.push(`set session_replication_role = origin;\nanalyze;`);
   return p.join('\n') + '\n';
 }

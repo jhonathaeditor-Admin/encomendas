@@ -120,7 +120,10 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; f
 .numero { display: flex; flex-direction: column; gap: 3px; padding: 9px 12px; border: 1px solid var(--borda); border-radius: 13px; background: var(--surface); text-align: left; box-shadow: var(--sombra); }
 .numero b { font-size: 21px; font-weight: 800; line-height: 1.05; letter-spacing: -.5px; }
 .numero span { display: flex; align-items: center; gap: 5px; color: var(--suave); font-size: 12px; }
-.numero.vermelho b { color: var(--vermelho-tx); }
+.numero.vermelho { border-color: #f4cfcf; }
+.numero.vermelho :is(b, .i) { color: var(--vermelho); }
+.numero.azul :is(b, .i) { color: var(--azul); }
+.numero.verde :is(b, .i) { color: var(--verde); }
 .enviando { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 13px; background: var(--verde-bg); color: var(--verde-tx); }
 .enviando > div { flex: 1; display: flex; flex-direction: column; font-size: 13px; }
 .enviando b { font-size: 15px; }

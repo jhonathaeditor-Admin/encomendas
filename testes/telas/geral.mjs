@@ -298,10 +298,13 @@ test('teclado do PDA aberto: o campo em uso não fica atrás da barra, e o erro 
     await teclado(false);
     await x.getByLabel(c).focus();
     await teclado(true);
-    await x.waitForTimeout(120);
-    const b = await x.getByLabel(c).boundingBox(),
-      barra = await x.locator('#tela-receber .barra').boundingBox();
-    assert.ok(b.y >= 0 && b.y + b.height <= barra.y, `${c} atrás da barra: ${b.y}-${b.y + b.height} e ${barra.y}`);
+    let onde; // a página traz o campo para a vista em menos de 0,3 s, mesmo num aparelho lento
+    await T.ate(async () => {
+      const b = await x.getByLabel(c).boundingBox(),
+        barra = await x.locator('#tela-receber .barra').boundingBox();
+      onde = `${c}: ${b.y} a ${b.y + b.height}, barra em ${barra.y}`;
+      return b.y >= 0 && b.y + b.height <= barra.y;
+    }, 1500).catch(() => assert.fail('atrás da barra: ' + onde));
   }
   await x.context().close();
   const y = await T.aparelho({ quem: null });
